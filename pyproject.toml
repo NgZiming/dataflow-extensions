@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dataflow_extensions"
+version = "0.0.1"
+license = { text = "Apache-2.0" }
+description = "A DataFlow extension with operator + prompt + pipeline"
+authors = [{name="wuziming"}]
+requires-python = ">=3.10"
+
+
+[tool.setuptools]
+include-package-data = true
+packages = ["dataflow_extensions"]  # 显式指定主包
+
+[tool.setuptools.dynamic]
+version = {attr = "dataflow_extensions.version.__version__"}
+dependencies = {file = "requirements.txt"}
