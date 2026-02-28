@@ -1,3 +1,5 @@
+import os
+
 from dataflow.operators.core_vision import PromptedVQAGenerator
 from dataflow.pipeline.Pipeline import StreamBatchedPipelineABC
 from dataflow.pipeline.plugin import S3CacheStorage
@@ -15,26 +17,26 @@ class SealPipeline(StreamBatchedPipelineABC):
     def __init__(self):
         self.cache_storage = S3CacheStorage(
             "http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/",
-            "81E020BE381B41CEBE7C1034F6AE451A",
-            "68440A553C9D4DB2AC751852B76E1E51",
-            "s3://pedia-doc-ai/wuziming/seal-clean-flow/v1/_PROGRESS",
+            os.environ.get("AK", ""),
+            os.environ.get("SK", ""),
+            "s3://pedia-doc-ai/wuziming/seal-clean-flow/v2/_PROGRESS",
         )
         super().__init__(self.cache_storage)
         self.storage = S3JsonlStorage(
             "http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/",
-            "81E020BE381B41CEBE7C1034F6AE451A",
-            "68440A553C9D4DB2AC751852B76E1E51",
+            os.environ.get("AK", ""),
+            os.environ.get("SK", ""),
             [
-                "s3://pedia-doc-ai/wuziming/label-raw-0001-100w/imgs-s3.jsonl",
+                # "s3://pedia-doc-ai/wuziming/label-raw-0001-100w/imgs-s3.jsonl",
                 "s3://pedia-doc-ai/wuziming/label-raw-0002-100w/imgs-s3.jsonl",
             ],
-            "s3://pedia-doc-ai/wuziming/seal-clean-flow/v1/",
+            "s3://pedia-doc-ai/wuziming/seal-clean-flow/v2/",
         )
 
         self.media_storage = S3MediaStorage(
             "http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/",
-            "81E020BE381B41CEBE7C1034F6AE451A",
-            "68440A553C9D4DB2AC751852B76E1E51",
+            os.environ.get("AK", ""),
+            os.environ.get("SK", ""),
         )
 
         self.serving1 = APIVLMServing_openai(
@@ -42,7 +44,7 @@ class SealPipeline(StreamBatchedPipelineABC):
             model_name="/data/share/models/Qwen3-VL-235B-A22B-Instruct/",
             media_storage=self.media_storage,
             max_completion_tokens=2048,
-            max_workers=14 * 8,
+            max_workers=14,
         )
         self.serving2 = APIVLMServing_openai(
             api_url="http://app-e19317c555294ebeb5d42a7fcf127764.ns-devsft-3460edd0.svc.cluster.local:8000/v1",
