@@ -37,7 +37,7 @@ def main():
         s3_sk=s3_sk,
     )
     pipeline.compile()
-    pipeline.forward(batch_size=100_000)
+    pipeline.forward()
 
 
 if __name__ == "__main__":
