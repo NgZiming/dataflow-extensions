@@ -1,16 +1,9 @@
-import os
-
 from dataflow.operators.core_vision import PromptedVQAGenerator
 from dataflow.operators.general_text import HashDeduplicateFilter
 from dataflow.pipeline.Pipeline import StreamBatchedPipelineABC, PipelineABC
 from dataflow.pipeline.plugin import S3CacheStorage
 from dataflow.serving.api_vlm_serving_openai import APIVLMServing_openai
-from dataflow.utils.s3_plugin import (
-    S3JsonlStorage,
-    S3MediaStorage,
-    get_s3_client,
-    list_s3_objects_detailed,
-)
+from dataflow.utils.s3_plugin import S3JsonlStorage, S3MediaStorage
 
 from dataflow_extensions.operators.core.json_parse_filter import JsonParseFilter
 from dataflow_extensions.operators.seal.match_paddle_qwen_filter import (
@@ -21,30 +14,30 @@ from dataflow_extensions.prompts.seal_rec import SealRecPrompt
 
 
 class SealPipeline(StreamBatchedPipelineABC):
-    def __init__(self):
+    def __init__(
+        self,
+        s3_output_dir: str,
+        s3_input_files: list[str],
+        s3_ep: str,
+        s3_ak: str,
+        s3_sk: str,
+    ):
         self.cache_storage = S3CacheStorage(
-            "http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/",
-            os.environ.get("AK", ""),
-            os.environ.get("SK", ""),
-            "s3://pedia-doc-ai/wuziming/seal-clean-flow/v3/_PROGRESS",
+            s3_ep,
+            s3_ak,
+            s3_sk,
+            f"{s3_output_dir}_PROGRESS",
         )
         super().__init__(self.cache_storage)
-        self.storage = S3JsonlStorage(
-            "http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/",
-            os.environ.get("AK", ""),
-            os.environ.get("SK", ""),
-            [
-                "s3://pedia-doc-ai/wuziming/label-raw-0001-100w/imgs-s3.jsonl",
-                "s3://pedia-doc-ai/wuziming/label-raw-0002-100w/imgs-s3.jsonl",
-            ],
-            "s3://pedia-doc-ai/wuziming/seal-clean-flow/v3/",
-        )
 
-        self.media_storage = S3MediaStorage(
-            "http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/",
-            os.environ.get("AK", ""),
-            os.environ.get("SK", ""),
+        self.storage = S3JsonlStorage(
+            s3_ep,
+            s3_ak,
+            s3_sk,
+            s3_input_files,
+            f"{s3_output_dir}",
         )
+        self.media_storage = S3MediaStorage(s3_ep, s3_ak, s3_sk)
 
         self.serving1 = APIVLMServing_openai(
             api_url="http://app-88a9254ffb6c40a7a4b74b36abc25fea.ns-devsft-3460edd0.svc.cluster.local:8000/v1",
@@ -65,9 +58,7 @@ class SealPipeline(StreamBatchedPipelineABC):
             self.serving1,
             SealRecPrompt().build_prompt(),
         )
-
         self.op2 = JsonParseFilter()
-
         self.op3 = PromptedVQAGenerator(
             self.serving2,
             "Seal Recognition:",
@@ -82,31 +73,28 @@ class SealPipeline(StreamBatchedPipelineABC):
 
 
 class SealDedupPipeline(PipelineABC):
-    def __init__(self):
+    def __init__(
+        self,
+        s3_output_dir: str,
+        s3_input_files: list[str],
+        s3_ep: str,
+        s3_ak: str,
+        s3_sk: str,
+    ):
         self.cache_storage = S3CacheStorage(
-            "http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/",
-            os.environ.get("AK", ""),
-            os.environ.get("SK", ""),
-            "s3://pedia-doc-ai/wuziming/seal-clean-flow/v3-dedup/_PROGRESS",
+            s3_ep,
+            s3_ak,
+            s3_sk,
+            f"{s3_output_dir}_PROGRESS",
         )
         super().__init__(self.cache_storage)
 
-        client = get_s3_client(
-            "http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/",
-            os.environ.get("AK", ""),
-            os.environ.get("SK", ""),
-        )
-        data_paths: list[str] = []
-        for x, _ in list_s3_objects_detailed(
-            client, "s3://pedia-doc-ai/wuziming/seal-clean-flow/v3/00000004/"
-        ):
-            data_paths.append(x)
         self.storage = S3JsonlStorage(
-            "http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/",
-            os.environ.get("AK", ""),
-            os.environ.get("SK", ""),
-            data_paths,
-            "s3://pedia-doc-ai/wuziming/seal-clean-flow/v3-dedup/",
+            s3_ep,
+            s3_ak,
+            s3_sk,
+            s3_input_files,
+            f"{s3_output_dir}",
         )
 
         self.op1 = SealJoinText()
@@ -115,16 +103,3 @@ class SealDedupPipeline(PipelineABC):
     def forward(self):
         self.op1.run(self.storage.step(), output_key="text")
         self.op2.run(self.storage.step(), input_key="text", output_key="label")
-
-
-def main():
-    pipeline = SealPipeline()
-    pipeline.compile()
-    pipeline.forward(batch_size=100_000)
-    pipeline = SealDedupPipeline()
-    pipeline.compile()
-    pipeline.forward(batch_size=100_000)
-
-
-if __name__ == "__main__":
-    main()
