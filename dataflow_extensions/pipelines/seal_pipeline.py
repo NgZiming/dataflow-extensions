@@ -19,6 +19,7 @@ class SealPipeline(StreamBatchedPipelineABC):
         s3_ep: str,
         s3_ak: str,
         s3_sk: str,
+        max_workers: int,
     ):
         self.cache_storage = S3CacheStorage(
             s3_ep,
@@ -42,14 +43,14 @@ class SealPipeline(StreamBatchedPipelineABC):
             model_name="/data/share/models/Qwen3-VL-235B-A22B-Instruct/",
             media_storage=self.media_storage,
             max_completion_tokens=2048,
-            max_workers=16 * 10,
+            max_workers=max_workers,
         )
         self.serving2 = APIVLMServing_openai(
             api_url="http://app-e19317c555294ebeb5d42a7fcf127764.ns-devsft-3460edd0.svc.cluster.local:8000/v1",
             model_name="/data/share/models/PaddleOCR-VL-1.5",
             media_storage=self.media_storage,
             max_completion_tokens=2048,
-            max_workers=15 * 20,
+            max_workers=max_workers,
         )
 
         self.op1 = PromptedVQAGenerator(
