@@ -1,10 +1,12 @@
 from dataflow.operators.core_vision import PromptedVQAGenerator
-from dataflow.operators.general_text import HashDeduplicateFilter
 from dataflow.pipeline.Pipeline import StreamBatchedPipelineABC, PipelineABC
 from dataflow.pipeline.plugin import S3CacheStorage
 from dataflow.serving.api_vlm_serving_openai import APIVLMServing_openai
 from dataflow.utils.s3_plugin import S3JsonlStorage, S3MediaStorage
 
+from dataflow_extensions.operators.core.dedup_count_filter import (
+    ExactDeduplicateCountFilter,
+)
 from dataflow_extensions.operators.core.json_parse_filter import JsonParseFilter
 from dataflow_extensions.operators.seal.match_paddle_qwen_filter import (
     SealRecMatchFilter,
@@ -99,8 +101,8 @@ class SealDedupPipeline(PipelineABC):
         )
 
         self.op1 = SealJoinText()
-        self.op2 = HashDeduplicateFilter()
+        self.op2 = ExactDeduplicateCountFilter()
 
     def forward(self):
         self.op1.run(self.storage.step(), output_key="text")
-        self.op2.run(self.storage.step(), input_key="text", output_key="label")
+        self.op2.run(self.storage.step(), input_key="text", output_key="counts")
