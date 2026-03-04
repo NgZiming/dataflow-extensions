@@ -42,5 +42,9 @@ class LayoutPipeline(StreamBatchedPipelineABC):
         self.op1.run(self.storage.step(), "image", "mineru_layout")
         self.op1.run(self.storage.step(), "image", "paddle_layout")
         self.op3.run(
-            self.storage.step(), ["image", "mineru_layout", "paddle_layout"], "piou"
+            self.storage.step(),
+            "image",
+            "mineru_layout",
+            "paddle_layout",
+            "piou",
         )

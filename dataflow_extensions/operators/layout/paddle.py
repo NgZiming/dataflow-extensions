@@ -44,7 +44,7 @@ class PaddleLayout(OperatorABC):
 
     def _handle_one(self, x: dict) -> dict:
         img_bs = self._get_img_bytes(x)
-        retries = 0
+        # retries = 0
         while True:
             try:
                 resp = send_image_bytes(
@@ -55,11 +55,12 @@ class PaddleLayout(OperatorABC):
                 x[self.output_key] = resp["layout"]
                 break
             except:
-                retries += 1
-                if retries == 3:
-                    self.logger.exception(f"predict layout failed {x[self.input_key]}")
-                    x[self.output_key] = "error"
-                    break
+                # retries += 1
+                # if retries == 3:
+                #     self.logger.exception(f"predict layout failed {x[self.input_key]}")
+                #     x[self.output_key] = "error"
+                #     break
+                pass
         return x
 
     def run(self, storage: DataFlowStorage, input_key: str, output_key: str) -> str:

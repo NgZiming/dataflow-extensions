@@ -1,4 +1,5 @@
 import time
+import os
 
 import pandas as pd
 
@@ -12,7 +13,7 @@ from mineru_vl_utils import MinerUClient
 from PIL import Image
 from tqdm import tqdm
 
-from concurrent.futures import ThreadPoolExecutor
+from multiprocess.pool import Pool
 from io import BytesIO
 
 
@@ -23,14 +24,15 @@ class MinerULayout(OperatorABC):
         self.logger.info(f"Initializing {self.__class__.__name__}")
         self.media_storage = media_storage
         self.max_workers = max_workers
-        self.tpe = ThreadPoolExecutor(max_workers=32)
-        self._client = MinerUClient(
+
+    def initialize_worker(self):
+        global mineru_client
+        mineru_client = MinerUClient(
             "http-client",
             server_url="http://app-a392c631acce4af7921577f9efc322de.ns-devsft-3460edd0.svc.cluster.local:8000/",
             model_name="/data/share/models/MinerU2.5-2509-1.2B",
-            max_concurrency=self.max_workers,
-            executor=self.tpe,
         )
+        self.logger.info(f"Worker process {os.getpid()} initialized")
 
     @staticmethod
     def get_desc(lang: str = "zh"):
@@ -41,28 +43,22 @@ class MinerULayout(OperatorABC):
         img = Image.open(BytesIO(img_bs))
         return img
 
-    def _get_imgs(self, xs: list[dict]):
-        st = time.time()
-        imgs: list[Image.Image] = list(self.tpe.map(self._get_img, xs))
-        self.logger.debug(f"downloads imgs in {time.time() - st}s")
-        return imgs
-
-    def _send_layout_request(self, xs: list[dict]) -> list[dict]:
-        imgs = self._get_imgs(xs)
-        retries = 0
+    def _send_layout_request(self, x: dict) -> dict:
+        img = self._get_img(x)
+        # retries = 0
         while True:
             try:
-                for x, res in zip(xs, self._client.batch_layout_detect(imgs)):
-                    x[self.output_key] = res
-                return xs
+                res = mineru_client.batch_layout_detect([img])[0]
+                x[self.output_key] = res
+                return x
             except:
-                retries += 1
-                if retries == 3:
-                    self.logger.exception(f"predict layout failed")
-                    break
-        for x in xs:
-            x[self.output_key] = "error"
-        return xs
+                # retries += 1
+                # if retries == 3:
+                #     self.logger.exception(f"predict layout failed {x[self.input_key]}")
+                #     break
+                pass
+        # x[self.output_key] = "error"
+        # return x
 
     def run(self, storage: DataFlowStorage, input_key: str, output_key: str) -> str:
         self.input_key = input_key
@@ -72,14 +68,13 @@ class MinerULayout(OperatorABC):
         df_d: list[dict] = df.to_dict("records")
         rtn: list[dict] = []
 
-        bar = tqdm(total=len(df_d))
-        for i in range(0, len(df_d), self.max_workers):
-            st = i
-            ed = st + self.max_workers
-            data = df_d[st:ed]
-            res = self._send_layout_request(data)
-            rtn.extend(res)
-            bar.update(len(data))
+        with Pool(self.max_workers, initializer=self.initialize_worker) as p:
+            for x in tqdm(
+                p.imap(self._send_layout_request, df_d),
+                total=len(df_d),
+                desc="Generating: ",
+            ):
+                rtn.append(x)
 
         rtn = [x for x in rtn if self.output_key in x and x[self.output_key] != "error"]
 

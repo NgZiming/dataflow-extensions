@@ -233,14 +233,19 @@ class PIOU(OperatorABC):
         }
         return x
 
-    def run(self, storage: DataFlowStorage, input_keys: list[str], output_key: str):
-        self.input_keys = input_keys
+    def run(
+        self,
+        storage: DataFlowStorage,
+        input_image_key: str,
+        input_mineru_layout_key: str,
+        input_paddle_layout_key: str,
+        output_key: str,
+    ):
         self.output_key = output_key
 
-        assert len(input_keys) == 3
-        self.image_key = input_keys[0]
-        self.mineru_layout = input_keys[1]
-        self.paddle_layout = input_keys[2]
+        self.image_key = input_image_key[0]
+        self.mineru_layout = input_mineru_layout_key[1]
+        self.paddle_layout = input_paddle_layout_key[2]
 
         df: pd.DataFrame = storage.read("dataframe")
         df_d: list[dict] = df.to_dict("records")
@@ -497,11 +502,10 @@ if __name__ == "__main__":
 
     media_storage = S3MediaStorage(s3_ep, s3_ak, s3_sk)
     x = PIOU(media_storage)
-    x.input_keys = ["image", "mineru_layout", "paddle_layout"]
     x.output_key = "piou"
-    x.image_key = x.input_keys[0]
-    x.mineru_layout = x.input_keys[1]
-    x.paddle_layout = x.input_keys[2]
+    x.image_key = "image"
+    x.mineru_layout = "mineru_layout"
+    x.paddle_layout = "paddle_layout"
     res = x._handle_one(
         {
             "image": "s3://pedia-doc-ai/wuziming/datasets/CDLA_DATASET/train/train_0006.jpg",
