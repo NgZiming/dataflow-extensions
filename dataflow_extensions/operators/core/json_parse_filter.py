@@ -54,8 +54,16 @@ class JsonParseFilter(OperatorABC):
         rtn: list[dict] = []
 
         for x in df.to_dict(orient="records"):
+            if (
+                input_key not in x
+                or x[input_key] is None
+                or not isinstance(x[input_key], str)
+            ):
+                continue
             json_string: str = x[input_key]
-            json_string = json_string.removeprefix("```json").removesuffix("```")
+            json_string = (
+                json_string.strip(" \n").removeprefix("```json").removesuffix("```")
+            )
             try:
                 d = json.loads(json_string)
                 x[output_key] = d
