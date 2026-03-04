@@ -8,7 +8,6 @@ from dataflow.utils.registry import OPERATOR_REGISTRY
 from dataflow.utils.storage import DataFlowStorage
 from dataflow.utils.s3_plugin import MediaStorage
 
-from mineru_vl_utils.vlm_client.http_client import HttpVlmClient
 from mineru_vl_utils import MinerUClient
 from PIL import Image
 from tqdm import tqdm
