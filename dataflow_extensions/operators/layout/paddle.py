@@ -78,12 +78,20 @@ class PaddleLayout(OperatorABC):
 
 
 if __name__ == "__main__":
-    from pathlib import Path
+    import os
 
-    p = Path("/data/wuziming/datasets/LayoutshareImage/yanbaoPPT_846.jpg")
+    from dataflow.utils.s3_plugin import get_s3_client, read_s3_bytes
+
+    s3_ak = os.environ["AK"]
+    s3_sk = os.environ["SK"]
+    s3_ep = os.environ["EP"]
+
+    client = get_s3_client(s3_ep, s3_ak, s3_sk)
+
+    p = "s3://pedia-doc-ai/wuziming/datasets/CDLA_DATASET/train/train_0006.jpg"
     d = send_image_bytes(
         "http://app-ab8020a6b47e4be6bcf0cf1bd02629ef.ns-devsft-3460edd0.svc.cluster.local:8000/detect-layout",
-        p.read_bytes(),
-        str(p),
+        read_s3_bytes(client, p),
+        p,
     )
     print(d)

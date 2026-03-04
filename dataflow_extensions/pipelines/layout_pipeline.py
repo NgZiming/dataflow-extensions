@@ -4,6 +4,7 @@ from dataflow.pipeline.plugin import S3CacheStorage
 from dataflow.utils.s3_plugin import S3JsonlStorage, S3MediaStorage
 from dataflow_extensions.operators.layout.mineru import MinerULayout
 from dataflow_extensions.operators.layout.paddle import PaddleLayout
+from dataflow_extensions.operators.layout.piou_filter import PIOU
 
 
 class LayoutPipeline(StreamBatchedPipelineABC):
@@ -35,7 +36,11 @@ class LayoutPipeline(StreamBatchedPipelineABC):
 
         self.op1 = MinerULayout(self.media_storage, max_workers)
         self.op2 = PaddleLayout(self.media_storage, max_workers)
+        self.op3 = PIOU(self.media_storage)
 
     def forward(self):
         self.op1.run(self.storage.step(), "image", "mineru_layout")
         self.op1.run(self.storage.step(), "image", "paddle_layout")
+        self.op3.run(
+            self.storage.step(), ["image", "mineru_layout", "paddle_layout"], "piou"
+        )
