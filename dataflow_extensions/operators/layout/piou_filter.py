@@ -231,6 +231,15 @@ class PIOU(OperatorABC):
                 "table",
             ),
         }
+        keys = list(x.keys())
+        for key in keys:
+            if key not in [
+                self.output_key,
+                self.image_key,
+                self.mineru_layout,
+                self.paddle_layout,
+            ]:
+                x.pop(key, None)
         return x
 
     def run(
@@ -250,7 +259,6 @@ class PIOU(OperatorABC):
         df: pd.DataFrame = storage.read("dataframe")
         df_d: list[dict] = df.to_dict("records")
         rtn = list(tqdm(self.tpe.map(self._handle_one, df_d), total=len(df_d)))
-        rtn = [x for x in rtn if self.output_key in x and x[self.output_key] != "error"]
 
         new_df = pd.DataFrame(rtn)
         storage.write(new_df)

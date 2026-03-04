@@ -1,5 +1,7 @@
-import time
+import gc
 import os
+import random
+import time
 
 import pandas as pd
 
@@ -25,15 +27,6 @@ class MinerULayout(OperatorABC):
         self.media_storage = media_storage
         self.max_workers = max_workers
 
-    def initialize_worker(self):
-        global mineru_client
-        mineru_client = MinerUClient(
-            "http-client",
-            server_url="http://app-a392c631acce4af7921577f9efc322de.ns-devsft-3460edd0.svc.cluster.local:8000/",
-            model_name="/data/share/models/MinerU2.5-2509-1.2B",
-        )
-        self.logger.info(f"Worker process {os.getpid()} initialized")
-
     @staticmethod
     def get_desc(lang: str = "zh"):
         return "MinerU Layout"
@@ -45,20 +38,25 @@ class MinerULayout(OperatorABC):
 
     def _send_layout_request(self, x: dict) -> dict:
         img = self._get_img(x)
-        # retries = 0
+        mineru_client = MinerUClient(
+            "http-client",
+            server_url="http://app-a392c631acce4af7921577f9efc322de.ns-devsft-3460edd0.svc.cluster.local:8000/",
+            model_name="/data/share/models/MinerU2.5-2509-1.2B",
+        )
         while True:
             try:
-                res = mineru_client.batch_layout_detect([img])[0]
+                res = mineru_client.layout_detect(img)
                 x[self.output_key] = res
                 return x
             except:
-                # retries += 1
-                # if retries == 3:
-                #     self.logger.exception(f"predict layout failed {x[self.input_key]}")
-                #     break
+                mineru_client = MinerUClient(
+                    "http-client",
+                    server_url="http://app-a392c631acce4af7921577f9efc322de.ns-devsft-3460edd0.svc.cluster.local:8000/",
+                    model_name="/data/share/models/MinerU2.5-2509-1.2B",
+                )
+                time.sleep(random.randint(1, 5))
+                gc.collect()
                 pass
-        # x[self.output_key] = "error"
-        # return x
 
     def run(self, storage: DataFlowStorage, input_key: str, output_key: str) -> str:
         self.input_key = input_key
@@ -68,15 +66,13 @@ class MinerULayout(OperatorABC):
         df_d: list[dict] = df.to_dict("records")
         rtn: list[dict] = []
 
-        with Pool(self.max_workers, initializer=self.initialize_worker) as p:
+        with Pool(self.max_workers) as p:
             for x in tqdm(
                 p.imap(self._send_layout_request, df_d),
                 total=len(df_d),
                 desc="Generating: ",
             ):
                 rtn.append(x)
-
-        rtn = [x for x in rtn if self.output_key in x and x[self.output_key] != "error"]
 
         new_df = pd.DataFrame(rtn)
         storage.write(new_df)

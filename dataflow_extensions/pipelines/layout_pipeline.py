@@ -40,7 +40,7 @@ class LayoutPipeline(StreamBatchedPipelineABC):
 
     def forward(self):
         self.op1.run(self.storage.step(), "image", "mineru_layout")
-        self.op1.run(self.storage.step(), "image", "paddle_layout")
+        self.op2.run(self.storage.step(), "image", "paddle_layout")
         self.op3.run(
             self.storage.step(),
             "image",
