@@ -44,7 +44,6 @@ class PaddleLayout(OperatorABC):
 
     def _handle_one(self, x: dict) -> dict:
         img_bs = self._get_img_bytes(x)
-        # retries = 0
         while True:
             try:
                 resp = send_image_bytes(
@@ -55,11 +54,6 @@ class PaddleLayout(OperatorABC):
                 x[self.output_key] = resp["layout"]
                 break
             except:
-                # retries += 1
-                # if retries == 3:
-                #     self.logger.exception(f"predict layout failed {x[self.input_key]}")
-                #     x[self.output_key] = "error"
-                #     break
                 pass
         return x
 
@@ -70,7 +64,6 @@ class PaddleLayout(OperatorABC):
         df: pd.DataFrame = storage.read("dataframe")
         df_d: list[dict] = df.to_dict("records")
         rtn = list(tqdm(self.tpe.map(self._handle_one, df_d), total=len(df_d)))
-        rtn = [x for x in rtn if self.output_key in x and x[self.output_key] != "error"]
 
         new_df = pd.DataFrame(rtn)
         storage.write(new_df)

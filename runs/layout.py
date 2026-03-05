@@ -21,10 +21,10 @@ def main():
         s3_ep=s3_ep,
         s3_ak=s3_ak,
         s3_sk=s3_sk,
-        max_workers=300,
+        max_workers=640,
     )
     pipeline.compile()
-    pipeline.forward(batch_size=100_000)
+    pipeline.forward(batch_size=10_000)
 
 
 if __name__ == "__main__":
