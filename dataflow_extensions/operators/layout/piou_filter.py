@@ -108,7 +108,7 @@ class PIOU(OperatorABC):
     def __init__(self, media_storage: MediaStorage):
         self.logger = get_logger()
         self.media_storage = media_storage
-        self.tpe = ThreadPoolExecutor(os.cpu_count() * 5)
+        self.tpe = ThreadPoolExecutor((os.cpu_count() or 8) * 25)
 
     def evaluate_one(self, gt: Layout, pred: Layout, label_class: str) -> float:
         pred_boexs: list[LayoutBox] = [
@@ -153,7 +153,7 @@ class PIOU(OperatorABC):
             )
 
         iou, _ = compute_page_iou(image, gt_boxes, pred_boexs)
-        return iou.item()
+        return float(iou)
 
     def table_f1(self, gt: Layout, pred: Layout) -> tuple[float, float]:
         gt_tables = [
