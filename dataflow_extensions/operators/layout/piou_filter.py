@@ -108,7 +108,7 @@ class PIOU(OperatorABC):
     def __init__(self, media_storage: MediaStorage):
         self.logger = get_logger()
         self.media_storage = media_storage
-        self.tpe = ThreadPoolExecutor(os.cpu_count())
+        self.tpe = ThreadPoolExecutor(os.cpu_count() * 5)
 
     def evaluate_one(self, gt: Layout, pred: Layout, label_class: str) -> float:
         pred_boexs: list[LayoutBox] = [
