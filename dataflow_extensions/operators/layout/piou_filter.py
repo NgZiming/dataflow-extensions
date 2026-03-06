@@ -252,9 +252,9 @@ class PIOU(OperatorABC):
     ):
         self.output_key = output_key
 
-        self.image_key = input_image_key[0]
-        self.mineru_layout = input_mineru_layout_key[1]
-        self.paddle_layout = input_paddle_layout_key[2]
+        self.image_key = input_image_key
+        self.mineru_layout = input_mineru_layout_key
+        self.paddle_layout = input_paddle_layout_key
 
         df: pd.DataFrame = storage.read("dataframe")
         df_d: list[dict] = df.to_dict("records")
