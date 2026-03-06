@@ -4,7 +4,7 @@ from dataflow_extensions.pipelines.layout_pipeline import LayoutPipeline
 
 
 def main():
-    s3_ep = os.environ.get("EP", "")
+    s3_ep = "http://aoss-internal.cn-sh-01b.sensecoreapi-oss.cn/"
     s3_ak = os.environ.get("AK", "")
     s3_sk = os.environ.get("SK", "")
 
