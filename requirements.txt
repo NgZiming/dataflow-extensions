@@ -1,3 +1,4 @@
 # Add your requirements here
 open-dataflow @ git+https://gitlab.sh.sensetime.com/wuziming/dataflow.git
 opencv-python-headless
+mineru_vl_utils
