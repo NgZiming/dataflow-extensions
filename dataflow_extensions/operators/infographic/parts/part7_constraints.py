@@ -6,7 +6,7 @@ from .base_part_generator import InfographicPartBaseGenerator
 @OPERATOR_REGISTRY.register()
 class InfographicPart7ConstraintsGenerator(InfographicPartBaseGenerator):
     """Infographic Part 7: Hard Constraints Generator"""
-    
+
     PROMPT_TEMPLATE = """
 You are a professional Infographic Visual Design Expert. Generate ONLY the JSON for "Hard_Constraints" section.
 
@@ -70,10 +70,10 @@ Do NOT limit yourself to the Field Reference Values below. Use them as inspirati
 
 Each array must have at least 5 items. Output pure JSON only, no markdown.
 """
-    
+
     OUTPUT_KEY = "part7_constraints"
     PART_NAME = "constraints"
-    
+
     @staticmethod
     def get_desc(lang: str = "zh"):
         if lang == "zh":

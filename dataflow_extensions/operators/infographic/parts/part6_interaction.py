@@ -6,7 +6,7 @@ from .base_part_generator import InfographicPartBaseGenerator
 @OPERATOR_REGISTRY.register()
 class InfographicPart6InteractionGenerator(InfographicPartBaseGenerator):
     """Infographic Part 6: Interaction Features Generator (Optional)"""
-    
+
     PROMPT_TEMPLATE = """
 You are a professional Infographic Visual Design Expert. Generate ONLY the JSON for "Interaction_Features" section (optional).
 
@@ -61,10 +61,10 @@ Do NOT limit yourself to the Field Reference Values below. Use them as inspirati
 If not applicable, output: {"Interaction_Features": null}
 Output pure JSON only, no markdown.
 """
-    
+
     OUTPUT_KEY = "part6_interaction"
     PART_NAME = "interaction"
-    
+
     @staticmethod
     def get_desc(lang: str = "zh"):
         if lang == "zh":

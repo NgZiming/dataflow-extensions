@@ -63,13 +63,13 @@ class InfographicPartBaseGenerator(OperatorABC):
         previous_output: str = "",
     ) -> str:
         """Format the prompt with input values"""
-        return self.PROMPT_TEMPLATE.format(
-            topic=topic,
-            aspect_ratio=aspect_ratio,
-            language=language,
-            content_description=content_description,
-            style_preference=style_preference,
-            previous_output=previous_output,
+        return (
+            self.PROMPT_TEMPLATE.replace("{topic}", topic)
+            .replace("{aspect_ratio}", aspect_ratio)
+            .replace("{language}", language)
+            .replace("{content_description}", content_description)
+            .replace("{style_preference}", style_preference)
+            .replace("{previous_output}", previous_output)
         )
 
     def run(

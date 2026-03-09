@@ -6,7 +6,7 @@ from .base_part_generator import InfographicPartBaseGenerator
 @OPERATOR_REGISTRY.register()
 class InfographicPart1ConfigGenerator(InfographicPartBaseGenerator):
     """Infographic Part 1: Global Configuration Generator"""
-    
+
     PROMPT_TEMPLATE = """
 You are a professional Infographic Visual Design Expert. Generate ONLY the JSON for "Infographic_Global_Configuration" section.
 
@@ -68,10 +68,10 @@ Do NOT limit yourself to the Field Reference Values below. Use them as inspirati
 
 Output pure JSON only, no markdown.
 """
-    
+
     OUTPUT_KEY = "part1_config"
     PART_NAME = "config"
-    
+
     @staticmethod
     def get_desc(lang: str = "zh"):
         if lang == "zh":

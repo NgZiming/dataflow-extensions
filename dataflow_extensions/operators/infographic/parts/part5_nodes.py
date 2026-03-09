@@ -6,7 +6,7 @@ from .base_part_generator import InfographicPartBaseGenerator
 @OPERATOR_REGISTRY.register()
 class InfographicPart5NodesGenerator(InfographicPartBaseGenerator):
     """Infographic Part 5: Core Content Elements Nodes Generator"""
-    
+
     PROMPT_TEMPLATE = """
 You are a professional Infographic Visual Design Expert. Generate ONLY the JSON for "Core_Content_Elements_Nodes" section.
 
@@ -78,10 +78,10 @@ Do NOT limit yourself to the Field Reference Values below. Use them as inspirati
 
 Create 4-8 nodes based on content_description and previous_output. Output pure JSON only, no markdown.
 """
-    
+
     OUTPUT_KEY = "part5_nodes"
     PART_NAME = "nodes"
-    
+
     @staticmethod
     def get_desc(lang: str = "zh"):
         if lang == "zh":

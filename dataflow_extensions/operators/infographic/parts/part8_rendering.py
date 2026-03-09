@@ -6,7 +6,7 @@ from .base_part_generator import InfographicPartBaseGenerator
 @OPERATOR_REGISTRY.register()
 class InfographicPart8RenderingGenerator(InfographicPartBaseGenerator):
     """Infographic Part 8: Rendering Parameters Generator"""
-    
+
     PROMPT_TEMPLATE = """
 You are a professional Infographic Visual Design Expert. Generate ONLY the JSON for "Rendering_Parameters_and_Negatives" section.
 
@@ -58,13 +58,15 @@ Do NOT limit yourself to the Field Reference Values below. Use them as inspirati
 
 Output pure JSON only, no markdown.
 """
-    
+
     OUTPUT_KEY = "part8_rendering"
     PART_NAME = "rendering"
-    
+
     @staticmethod
     def get_desc(lang: str = "zh"):
         if lang == "zh":
-            return "生成信息图提示的渲染参数部分（Rendering_Parameters_and_Negatives）。"
+            return (
+                "生成信息图提示的渲染参数部分（Rendering_Parameters_and_Negatives）。"
+            )
         else:
             return "Generates the Rendering_Parameters_and_Negatives section of infographic prompt."
