@@ -1,0 +1,173 @@
+from dataflow.utils.registry import OPERATOR_REGISTRY
+from dataflow import get_logger
+
+from dataflow.utils.storage import DataFlowStorage
+from dataflow.core import OperatorABC
+from dataflow.core import LLMServingABC
+
+import json
+import re
+
+
+class InfographicPartBaseGenerator(OperatorABC):
+    """
+    Base class for Infographic Part Generators
+    
+    Generates a single section of the infographic prompt.
+    Subclasses should define the specific prompt template and output key.
+    
+    DO NOT register this class - it's abstract.
+    """
+    
+    PROMPT_TEMPLATE = ""
+    OUTPUT_KEY = "part_output"
+    PART_NAME = "base"
+    
+    def __init__(self, llm_serving: LLMServingABC):
+        self.logger = get_logger()
+        self.llm_serving = llm_serving
+    
+    @staticmethod
+    def get_desc(lang: str = "zh"):
+        if lang == "zh":
+            return (
+                f"生成信息图提示的 {OPERATOR_REGISTRY.register.__name__} 部分。\n"
+                "输入参数：\n"
+                "- llm_serving: LLM 服务对象\n"
+                "- input_topic_key: 输入主题字段名，默认 'topic'\n"
+                "- input_content_key: 输入内容字段名，默认 'content_description'\n"
+                "- input_previous_output_key: 输入前序输出字段名，可选\n"
+                "- output_key: 输出字段名，默认 '{OUTPUT_KEY}'\n"
+                "输出参数：\n"
+                "- DataFrame 包含生成的部分 JSON\n"
+            )
+        else:
+            return (
+                f"Generates the {OPERATOR_REGISTRY.register.__name__} section of infographic prompt."
+            )
+    
+    def _clean_json_output(self, text: str) -> str:
+        """Clean LLM output, remove Markdown code block markers"""
+        if not text or not isinstance(text, str):
+            return ""
+        cleaned = re.sub(r"^```\s*json\s*\n?", "", text, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\n?```$", "", cleaned, flags=re.IGNORECASE)
+        cleaned = cleaned.strip()
+        return cleaned
+    
+    def _format_prompt(self, topic: str, aspect_ratio: str, language: str, 
+                       content_description: str, style_preference: str, 
+                       previous_output: str = "") -> str:
+        """Format the prompt with input values"""
+        return self.PROMPT_TEMPLATE.format(
+            topic=topic,
+            aspect_ratio=aspect_ratio,
+            language=language,
+            content_description=content_description,
+            style_preference=style_preference,
+            previous_output=previous_output
+        )
+    
+    def run(self, storage: DataFlowStorage, input_topic_key: str = "topic",
+            input_content_key: str = "content_description", 
+            input_previous_output_key: str = None,
+            output_key: str = None):
+        """
+        Generate a single part of the infographic prompt
+        
+        Args:
+            storage: DataFlowStorage instance
+            input_topic_key: Input topic field name
+            input_content_key: Input content description field name
+            input_previous_output_key: Input previous part output field name (optional)
+            output_key: Output field name (defaults to OUTPUT_KEY)
+        
+        Returns:
+            output_key: The output field name
+        """
+        self.output_key = output_key or self.OUTPUT_KEY
+        class_name = self.__class__.__name__
+        self.logger.info(f"Running {class_name}...")
+        
+        # Read data
+        dataframe = storage.read("dataframe")
+        self.logger.info(f"Loaded dataframe with {len(dataframe)} rows")
+        
+        # Prepare inputs
+        llm_inputs = []
+        input_indices = []
+        
+        for index, row in dataframe.iterrows():
+            topic = row.get(input_topic_key, {})
+            if isinstance(topic, dict):
+                topic = topic.get("title", "")
+            
+            content_description = row.get(input_content_key, "")
+            
+            # Get aspect ratio from existing data or use default
+            aspect_ratio = row.get("aspect_ratio", "3:4")
+            language = row.get("language", "Simplified Chinese")
+            style_preference = row.get("style_preference", "")
+            
+            # Get previous output if provided
+            previous_output = ""
+            if input_previous_output_key:
+                prev_data = row.get(input_previous_output_key, {})
+                if isinstance(prev_data, dict):
+                    # Convert dict to JSON string for prompt
+                    previous_output = json.dumps(prev_data, ensure_ascii=False, indent=2)
+                elif isinstance(prev_data, str):
+                    previous_output = prev_data
+            
+            llm_input = self._format_prompt(
+                topic=topic,
+                aspect_ratio=aspect_ratio,
+                language=language,
+                content_description=content_description,
+                style_preference=style_preference,
+                previous_output=previous_output
+            )
+            
+            llm_inputs.append(llm_input)
+            input_indices.append(index)
+        
+        # Generate
+        try:
+            self.logger.info(f"Generating {self.PART_NAME} part...")
+            generated_outputs = self.llm_serving.generate_from_input(
+                user_inputs=llm_inputs,
+                system_prompt="Output pure JSON only.",
+                json_schema=None,
+            )
+            self.logger.info(f"{self.PART_NAME} part generation completed.")
+        except Exception as e:
+            self.logger.error(f"Error during {self.PART_NAME} generation: {e}")
+            return self.output_key
+        
+        # Parse and validate
+        valid_outputs = {}
+        for i, output in enumerate(generated_outputs):
+            original_idx = input_indices[i]
+            
+            cleaned = self._clean_json_output(output)
+            
+            try:
+                parsed = json.loads(cleaned)
+                valid_outputs[original_idx] = parsed
+            except json.JSONDecodeError as e:
+                self.logger.warning(f"Row {original_idx}: JSON decode failed: {e}")
+        
+        # Update dataframe
+        if len(valid_outputs) == 0:
+            self.logger.error(f"No valid {self.PART_NAME} outputs generated")
+            dataframe = dataframe.head(0)
+        else:
+            valid_indices = sorted(valid_outputs.keys())
+            dataframe = dataframe.iloc[valid_indices].copy()
+            dataframe[self.output_key] = [valid_outputs[idx] for idx in valid_indices]
+        
+        # Save
+        output_file = storage.write(dataframe)
+        self.logger.info(f"Saved {len(dataframe)} rows to {output_file}")
+        
+        return self.output_key
