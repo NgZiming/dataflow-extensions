@@ -85,7 +85,7 @@ class InfographicPromptMerger(OperatorABC):
                     topic = topic.get("title", "")
                 rtns.append(
                     {
-                        "id": row.get(id, None),
+                        "id": row.get("id", None),
                         "topic": topic,
                         "content": row.get(input_content_key, ""),
                         self.output_key: merged,

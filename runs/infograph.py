@@ -82,43 +82,103 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             max_workers=max_workers,
             temperature=0.1,
         )
-        self.op1 = InfographicPart1ConfigGenerator(self.serving1)
-        self.op2 = InfographicPart2VisualGenerator(self.serving1)
-        self.op3 = InfographicPart3HeadlineGenerator(self.serving1)
-        self.op4 = InfographicPart4LabelGenerator(self.serving1)
-        self.op5 = InfographicPart5NodesGenerator(self.serving1)
-        self.op6 = InfographicPart6InteractionGenerator(self.serving1)
-        self.op7 = InfographicPart7ConstraintsGenerator(self.serving1)
-        self.op8 = InfographicPart8RenderingGenerator(self.serving1)
+        self.op1 = InfographicPart1ConfigGenerator(
+            self.serving1,
+            style_preference="教育/知识",
+        )
+        self.op2 = InfographicPart2VisualGenerator(
+            self.serving1,
+            style_preference="教育/知识",
+        )
+        self.op3 = InfographicPart3HeadlineGenerator(
+            self.serving1,
+            style_preference="教育/知识",
+        )
+        self.op4 = InfographicPart4LabelGenerator(
+            self.serving1,
+            style_preference="教育/知识",
+        )
+        self.op5 = InfographicPart5NodesGenerator(
+            self.serving1,
+            style_preference="教育/知识",
+        )
+        self.op6 = InfographicPart6InteractionGenerator(
+            self.serving1,
+            style_preference="教育/知识",
+        )
+        self.op7 = InfographicPart7ConstraintsGenerator(
+            self.serving1,
+            style_preference="教育/知识",
+        )
+        self.op8 = InfographicPart8RenderingGenerator(
+            self.serving1,
+            style_preference="教育/知识",
+        )
         self.op9 = InfographicPromptMerger()
 
     def forward(self):
         self.op1.run(
-            self.storage.step(), "remark", "content", PART_KEYS[:0], PART_KEYS[0]
+            self.storage.step(),
+            "remark",
+            "content",
+            PART_KEYS[:0],
+            PART_KEYS[0],
         )
         self.op2.run(
-            self.storage.step(), "remark", "content", PART_KEYS[:1], PART_KEYS[1]
+            self.storage.step(),
+            "remark",
+            "content",
+            PART_KEYS[:1],
+            PART_KEYS[1],
         )
         self.op3.run(
-            self.storage.step(), "remark", "content", PART_KEYS[:2], PART_KEYS[2]
+            self.storage.step(),
+            "remark",
+            "content",
+            PART_KEYS[:2],
+            PART_KEYS[2],
         )
         self.op4.run(
-            self.storage.step(), "remark", "content", PART_KEYS[:3], PART_KEYS[3]
+            self.storage.step(),
+            "remark",
+            "content",
+            PART_KEYS[:3],
+            PART_KEYS[3],
         )
         self.op5.run(
-            self.storage.step(), "remark", "content", PART_KEYS[:4], PART_KEYS[4]
+            self.storage.step(),
+            "remark",
+            "content",
+            PART_KEYS[:4],
+            PART_KEYS[4],
         )
         self.op6.run(
-            self.storage.step(), "remark", "content", PART_KEYS[:5], PART_KEYS[5]
+            self.storage.step(),
+            "remark",
+            "content",
+            PART_KEYS[:5],
+            PART_KEYS[5],
         )
         self.op7.run(
-            self.storage.step(), "remark", "content", PART_KEYS[:6], PART_KEYS[6]
+            self.storage.step(),
+            "remark",
+            "content",
+            PART_KEYS[:6],
+            PART_KEYS[6],
         )
         self.op8.run(
-            self.storage.step(), "remark", "content", PART_KEYS[:7], PART_KEYS[7]
+            self.storage.step(),
+            "remark",
+            "content",
+            PART_KEYS[:7],
+            PART_KEYS[7],
         )
         self.op9.run(
-            self.storage.step(), "remark", "content", PART_KEYS[:8], PART_KEYS[8]
+            self.storage.step(),
+            "remark",
+            "content",
+            PART_KEYS[:8],
+            PART_KEYS[8],
         )
 
 
@@ -140,7 +200,7 @@ def main():
     )
 
     pipeline = InfoGraphPipeline(
-        s3_output_dir="s3://pedia-doc-ai/wuziming/science-daily-flow/v4/",
+        s3_output_dir="s3://pedia-doc-ai/wuziming/science-daily-flow/v6/",
         s3_input_files=s3_input_files,
         s3_ep=s3_ep,
         s3_ak=s3_ak,

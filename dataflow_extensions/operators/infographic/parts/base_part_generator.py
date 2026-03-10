@@ -205,10 +205,8 @@ class InfographicPartBaseGenerator(OperatorABC):
             valid_indices = sorted(valid_outputs.keys())
             dataframe = dataframe.iloc[valid_indices].copy()
             dataframe[self.output_key] = [valid_outputs[idx] for idx in valid_indices]
-            if ".prompt" not in dataframe:
-                dataframe[".prompt"] = {}
-            for _, row in dataframe.iterrows():
-                row[".prompt"][output_key] = [llm_inputs[idx] for idx in valid_indices]
+            prompt_column_name = f".prompt.{output_key}"
+            dataframe[prompt_column_name] = [llm_inputs[idx] for idx in valid_indices]
 
         # Save
         output_file = storage.write(dataframe)
