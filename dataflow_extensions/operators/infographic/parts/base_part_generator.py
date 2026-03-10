@@ -9,6 +9,8 @@ import json
 import re
 import random
 
+import pandas as pd
+
 
 class InfographicPartBaseGenerator(OperatorABC):
     """
@@ -128,7 +130,7 @@ class InfographicPartBaseGenerator(OperatorABC):
         self.logger.info(f"Running {class_name}...")
 
         # Read data
-        dataframe = storage.read("dataframe")
+        dataframe: pd.DataFrame = storage.read("dataframe")
         self.logger.info(f"Loaded dataframe with {len(dataframe)} rows")
 
         # Prepare inputs
@@ -203,6 +205,10 @@ class InfographicPartBaseGenerator(OperatorABC):
             valid_indices = sorted(valid_outputs.keys())
             dataframe = dataframe.iloc[valid_indices].copy()
             dataframe[self.output_key] = [valid_outputs[idx] for idx in valid_indices]
+            if ".prompt" not in dataframe:
+                dataframe[".prompt"] = {}
+            for _, row in dataframe.iterrows():
+                row[".prompt"][output_key] = [llm_inputs[idx] for idx in valid_indices]
 
         # Save
         output_file = storage.write(dataframe)
