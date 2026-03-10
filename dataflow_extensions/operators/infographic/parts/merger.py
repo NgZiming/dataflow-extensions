@@ -35,6 +35,8 @@ class InfographicPromptMerger(OperatorABC):
     def run(
         self,
         storage: DataFlowStorage,
+        input_topic_key: str,
+        input_content_key: str,
         input_previous_output_keys: list[str],
         output_key: str = "generated_prompt",
     ):
@@ -65,10 +67,9 @@ class InfographicPromptMerger(OperatorABC):
             return self.output_key
 
         # Merge parts
-        merged_data = []
-        valid_indices = []
+        rtns: list[dict] = []
 
-        for index, row in dataframe.iterrows():
+        for _, row in dataframe.iterrows():
             merged = {}
             has_data = False
 
@@ -79,19 +80,22 @@ class InfographicPromptMerger(OperatorABC):
                     has_data = True
 
             if has_data:
-                merged_data.append(merged)
-                valid_indices.append(index)
+                topic = row.get(input_topic_key, "")
+                if isinstance(topic, dict):
+                    topic = topic.get("title", "")
+                rtns.append(
+                    {
+                        "id": row.get(id, None),
+                        "topic": topic,
+                        "content": row.get(input_content_key, ""),
+                        self.output_key: merged,
+                    }
+                )
 
-        if not merged_data:
+        if not rtns:
             self.logger.error("No valid data to merge")
-            dataframe = dataframe.head(0)
-        else:
-            dataframe = dataframe.iloc[valid_indices].copy()
-            dataframe[self.output_key] = merged_data
-            for x in input_previous_output_keys:
-                dataframe.pop(x)
 
-        storage.write(dataframe)
-        self.logger.info(f"Saved {len(dataframe)} merged rows")
+        storage.write(pd.DataFrame(rtns))
+        self.logger.info(f"Saved {len(rtns)} merged rows")
 
         return self.output_key

@@ -154,7 +154,7 @@ class InfographicPartBaseGenerator(OperatorABC):
             if input_previous_output_keys:
                 prev_data = {}
                 for k in input_previous_output_keys:
-                    prev_data[k] = row.get(k, {})
+                    prev_data.update(row.get(k, {}))
                 previous_output = json.dumps(prev_data, ensure_ascii=False, indent=2)
 
             llm_input = self._format_prompt(

@@ -117,7 +117,9 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
         self.op8.run(
             self.storage.step(), "remark", "content", PART_KEYS[:7], PART_KEYS[7]
         )
-        self.op9.run(self.storage.step(), PART_KEYS[:8], PART_KEYS[8])
+        self.op9.run(
+            self.storage.step(), "remark", "content", PART_KEYS[:8], PART_KEYS[8]
+        )
 
 
 def main():
