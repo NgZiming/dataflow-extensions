@@ -23,8 +23,7 @@ You are a professional Infographic Visual Design Expert. Generate ONLY the JSON 
     "Medium_and_Material": "<Choose one>",
     "Background_Composition": "<Background and composition method>",
     "Decorative_Elements": "<4-6 decorative elements, comma-separated>",
-    "Atmosphere_Setting": "<4-6 atmosphere adjectives, separated by ' / '>",
-    "Print_Optimization_Attributes": "<If applicable; otherwise: null>"
+    "Atmosphere_Setting": "<4-6 atmosphere adjectives, separated by ' / '>"
   }
 }
 ```
@@ -60,7 +59,6 @@ Do NOT limit yourself to the Field Reference Values below. Use them as inspirati
 | **Background_Composition** | Based on content_description and previous_output (Part 1's Visual_Aesthetics and Layout_Architecture), e.g., `干净的米色或淡暖灰色背景，留白充足，营造呼吸感` / `温暖的纸张背景，边缘有和纸胶带 (Washi Tape) 装饰` / `干净的米暖色背景，留白充足，营造高端且不压抑的阅读体验` / `Deep blue gradient background with floating elements` / `Clean white space with subtle texture` |
 | **Decorative_Elements** | Based on content_description and previous_output, e.g., `打钩的复选框 (Checkboxes)、日历图标、彩色圆形贴纸、手绘箭头、回形针` / `手绘灯泡（代表灵感）、乐高积木凸起纹理、彩色马克笔涂鸦、思考的气泡框` / `直尺绘制的线条、数学符号、手绘的大脑图标、闪电符号、水流波纹装饰` / `Floating data nodes, Semi-transparent progress bars, Glowing medical icons` |
 | **Atmosphere_Setting** | If style_preference provided, choose from table above and expand. Otherwise: `井井有条 / 积极向上 / 极简主义 / 学习动力满满 / 清晰的逻辑感` / `理性 / 高效 / 精致 / 醒目 / 极简主义` / `温暖治愈 / 励志 / 深度思考 / 极简主义 / 情绪稳定` / `启发性 / 温暖 / 极简高级 / 逻辑清晰 / 深度思考` |
-| **Print_Optimization_Attributes** | e.g., "CMYK color space, 300 DPI, Bleed margins included" or `null` |
 
 Output pure JSON only, no markdown.
 """

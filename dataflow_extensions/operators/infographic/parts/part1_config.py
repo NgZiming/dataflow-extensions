@@ -26,8 +26,7 @@ You are a professional Infographic Visual Design Expert. Generate ONLY the JSON 
     "Language_Standards": "{language}",
     "Visual_Aesthetics": "<3-5 style keywords>",
     "Layout_Architecture": "<Choose one>",
-    "Visual_Logic": "<Describe visual flow>",
-    "Visual_Illusion_Mechanism": "<If applicable; otherwise: null>"
+    "Visual_Logic": "<Describe visual flow>"
   }
 }
 ```
@@ -64,7 +63,6 @@ Do NOT limit yourself to the Field Reference Values below. Use them as inspirati
 | **Visual_Aesthetics** | If style_preference provided, choose from table above and expand. Otherwise: `沉浸式学霸书桌 / 极简 INS 风 / 奶油色调` / `iPad 手绘笔记风格 / 治愈系手账 / 莫兰迪色块` / `Studygram 学霸笔记风 / 温暖治愈系手绘` / `Notion 极简风 / MUJI 无印良品美学` |
 | **Layout_Architecture** | `经典倒 T 字型布局 (Inverted T-Layout)` / `中心平衡式布局 (Central Balance Layout)` / `放射状思维导图布局 (Radial Mind Map)` / `重力下沉式布局 (Gravity-based Layout)` / `核心曲线图表布局 (Central Curve Chart Layout)` / `垂直堆叠或阶梯状布局 (Stacked Blocks Layout)` / `标准的 2x2 矩阵网格布局 (2x2 Matrix Grid)` / `坐标轴核心布局 (Coordinate System Layout)` / `Asymmetrical Balance Layout` / `Arched Staircase Layout` / `3D Vertical Funnel Layout` / `Split Screen Versus Layout` / `Layered Structure + Left-Right Contrast` / `Floating Optical Illusion Layout` / `Horizontal Divergent Layout` / `Isometric Exploded View` / `Three-Column Vertical Waterfall Layout` / `Center Symmetric Layout` / `Radial Layout` |
 | **Visual_Logic** | Describe visual flow based on content_description, e.g., "画面犹如一张高级的数字手账清单。顶部为充满期待的旅行目的地与日期留白区。下方被整齐划分为四大核心模块" |
-| **Visual_Illusion_Mechanism** | `Positive-Negative Reversal` / `Dual Interpretation Figure` / `Optical Depth Effect` / or `null` |
 
 Output pure JSON only, no markdown.
 """

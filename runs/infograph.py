@@ -24,9 +24,6 @@ from dataflow_extensions.operators.infographic.parts.part4_label import (
 from dataflow_extensions.operators.infographic.parts.part5_nodes import (
     InfographicPart5NodesGenerator,
 )
-from dataflow_extensions.operators.infographic.parts.part6_interaction import (
-    InfographicPart6InteractionGenerator,
-)
 from dataflow_extensions.operators.infographic.parts.part7_constraints import (
     InfographicPart7ConstraintsGenerator,
 )
@@ -41,7 +38,6 @@ STD_KEYS = ["prompt", "response"]
 PART_KEYS = [
     "Infographic_Global_Configuration",
     "Visual_Style",
-    "Character_Design",
     "Headline_Art_System",
     "Content_Label_System",
     "Core_Content_Elements_(Nodes)",
@@ -103,19 +99,15 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             self.serving1,
             style_preference="教育/知识",
         )
-        self.op6 = InfographicPart6InteractionGenerator(
+        self.op6 = InfographicPart7ConstraintsGenerator(
             self.serving1,
             style_preference="教育/知识",
         )
-        self.op7 = InfographicPart7ConstraintsGenerator(
+        self.op7 = InfographicPart8RenderingGenerator(
             self.serving1,
             style_preference="教育/知识",
         )
-        self.op8 = InfographicPart8RenderingGenerator(
-            self.serving1,
-            style_preference="教育/知识",
-        )
-        self.op9 = InfographicPromptMerger()
+        self.op8 = InfographicPromptMerger()
 
     def forward(self):
         self.op1.run(
@@ -174,13 +166,6 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             PART_KEYS[:7],
             PART_KEYS[7],
         )
-        self.op9.run(
-            self.storage.step(),
-            STD_KEYS[0],
-            STD_KEYS[1],
-            PART_KEYS[:8],
-            PART_KEYS[8],
-        )
 
 
 def main():
@@ -189,20 +174,22 @@ def main():
     s3_sk = os.environ.get("SK", "")
     os.environ["DF_API_KEY"] = "EMPTY"
 
-    # client = get_s3_client(s3_ep, s3_ak, s3_sk)
-    # s3_input_files = list(
-    #     [
-    #         x
-    #         for x, _ in list_s3_objects_detailed(
-    #             client,
-    #             "s3://pedia-doc-ai/wuziming/science-daily/",
-    #         )
-    #     ]
-    # )
+    client = get_s3_client(s3_ep, s3_ak, s3_sk)
+    s3_input_files = list(
+        [
+            x
+            for x, _ in list_s3_objects_detailed(
+                client,
+                "s3://pedia-doc-ai/wuziming/science-daily/",
+            )
+        ]
+    )
 
     pipeline = InfoGraphPipeline(
-        s3_output_dir="s3://pedia-doc-ai/wuziming/iwwc-head-flow/v0/",
-        s3_input_files=["s3://pedia-doc-ai/wuziming/iwwc-head-20000.jsonl"],
+        s3_output_dir="s3://pedia-doc-ai/wuziming/science-daily-flow/v7/",
+        # s3_output_dir="s3://pedia-doc-ai/wuziming/iwwc-head-flow/v0/",
+        # s3_input_files=["s3://pedia-doc-ai/wuziming/iwwc-head-20000.jsonl"],
+        s3_input_files=s3_input_files,
         s3_ep=s3_ep,
         s3_ak=s3_ak,
         s3_sk=s3_sk,

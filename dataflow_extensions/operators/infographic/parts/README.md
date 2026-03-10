@@ -98,14 +98,12 @@ merger.run(storage)
     "Visual_Aesthetics": "3D 等距 / 数据可视化 / 科技感",
     "Layout_Architecture": "Isometric Exploded View",
     "Visual_Logic": "从中央的 AI 核心向外辐射",
-    "Visual_Illusion_Mechanism": null
   },
   "Visual_Style": {
     "Medium_and_Material": "3D Blender Render / Metallic Texture",
     "Background_Composition": "深蓝色渐变背景",
     "Decorative_Elements": "浮动的数据节点，半透明进度条",
     "Atmosphere_Setting": "专业 / 未来感 / 分析",
-    "Print_Optimization_Attributes": null
   },
   ...
 }
