@@ -62,7 +62,7 @@ class InfographicPartBaseGenerator(OperatorABC):
                 "- style_preference: 风格偏好，默认 ''\n"
                 "- input_topic_key: 输入主题字段名\n"
                 "- input_content_key: 输入内容字段名\n"
-                "- input_previous_output_keys: 输入前序输出字段列表\n"
+                "- input_previous_outputs_key: 输入前序输出字段列表\n"
                 "- output_key: 输出字段名\n"
                 "输出参数：\n"
                 "- DataFrame 包含生成的部分 JSON\n"
@@ -109,7 +109,7 @@ class InfographicPartBaseGenerator(OperatorABC):
         storage: DataFlowStorage,
         input_topic_key: str,
         input_content_key: str,
-        input_previous_output_keys: list[str],
+        input_previous_outputs_key: list[str],
         output_key: str,
     ):
         """
@@ -119,7 +119,7 @@ class InfographicPartBaseGenerator(OperatorABC):
             storage: DataFlowStorage instance
             input_topic_key: Input topic field name
             input_content_key: Input content description field name
-            input_previous_output_keys: Input previous part output field names
+            input_previous_outputs_key: Input previous part output field names
             output_key: Output field name
 
         Returns:
@@ -153,9 +153,9 @@ class InfographicPartBaseGenerator(OperatorABC):
 
             # Get previous output if provided
             previous_output = ""
-            if input_previous_output_keys:
+            if input_previous_outputs_key:
                 prev_data = {}
-                for k in input_previous_output_keys:
+                for k in input_previous_outputs_key:
                     prev_data.update(row.get(k, {}))
                 previous_output = json.dumps(prev_data, ensure_ascii=False, indent=2)
 

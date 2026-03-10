@@ -1,7 +1,7 @@
 import os
 
 from dataflow.pipeline.Pipeline import StreamBatchedPipelineABC
-from dataflow.pipeline.plugin import S3CacheStorage
+from dataflow.pipeline.plugin import S3CacheStorage, FileCacheStorage
 from dataflow.utils.s3_plugin import (
     S3JsonlStorage,
     get_s3_client,
@@ -37,6 +37,7 @@ from dataflow_extensions.operators.infographic.parts.merger import (
     InfographicPromptMerger,
 )
 
+STD_KEYS = ["prompt", "response"]
 PART_KEYS = [
     "Infographic_Global_Configuration",
     "Visual_Style",
@@ -119,64 +120,64 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
     def forward(self):
         self.op1.run(
             self.storage.step(),
-            "remark",
-            "content",
+            STD_KEYS[0],
+            STD_KEYS[1],
             PART_KEYS[:0],
             PART_KEYS[0],
         )
         self.op2.run(
             self.storage.step(),
-            "remark",
-            "content",
+            STD_KEYS[0],
+            STD_KEYS[1],
             PART_KEYS[:1],
             PART_KEYS[1],
         )
         self.op3.run(
             self.storage.step(),
-            "remark",
-            "content",
+            STD_KEYS[0],
+            STD_KEYS[1],
             PART_KEYS[:2],
             PART_KEYS[2],
         )
         self.op4.run(
             self.storage.step(),
-            "remark",
-            "content",
+            STD_KEYS[0],
+            STD_KEYS[1],
             PART_KEYS[:3],
             PART_KEYS[3],
         )
         self.op5.run(
             self.storage.step(),
-            "remark",
-            "content",
+            STD_KEYS[0],
+            STD_KEYS[1],
             PART_KEYS[:4],
             PART_KEYS[4],
         )
         self.op6.run(
             self.storage.step(),
-            "remark",
-            "content",
+            STD_KEYS[0],
+            STD_KEYS[1],
             PART_KEYS[:5],
             PART_KEYS[5],
         )
         self.op7.run(
             self.storage.step(),
-            "remark",
-            "content",
+            STD_KEYS[0],
+            STD_KEYS[1],
             PART_KEYS[:6],
             PART_KEYS[6],
         )
         self.op8.run(
             self.storage.step(),
-            "remark",
-            "content",
+            STD_KEYS[0],
+            STD_KEYS[1],
             PART_KEYS[:7],
             PART_KEYS[7],
         )
         self.op9.run(
             self.storage.step(),
-            "remark",
-            "content",
+            STD_KEYS[0],
+            STD_KEYS[1],
             PART_KEYS[:8],
             PART_KEYS[8],
         )
@@ -188,20 +189,20 @@ def main():
     s3_sk = os.environ.get("SK", "")
     os.environ["DF_API_KEY"] = "EMPTY"
 
-    client = get_s3_client(s3_ep, s3_ak, s3_sk)
-    s3_input_files = list(
-        [
-            x
-            for x, _ in list_s3_objects_detailed(
-                client,
-                "s3://pedia-doc-ai/wuziming/science-daily/",
-            )
-        ]
-    )
+    # client = get_s3_client(s3_ep, s3_ak, s3_sk)
+    # s3_input_files = list(
+    #     [
+    #         x
+    #         for x, _ in list_s3_objects_detailed(
+    #             client,
+    #             "s3://pedia-doc-ai/wuziming/science-daily/",
+    #         )
+    #     ]
+    # )
 
     pipeline = InfoGraphPipeline(
-        s3_output_dir="s3://pedia-doc-ai/wuziming/science-daily-flow/v6/",
-        s3_input_files=s3_input_files,
+        s3_output_dir="s3://pedia-doc-ai/wuziming/iwwc-head-flow/v0/",
+        s3_input_files=["s3://pedia-doc-ai/wuziming/iwwc-head-20000.jsonl"],
         s3_ep=s3_ep,
         s3_ak=s3_ak,
         s3_sk=s3_sk,
