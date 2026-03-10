@@ -44,12 +44,10 @@ class InfographicPartBaseGenerator(OperatorABC):
         self,
         llm_serving: LLMServingABC,
         language: str = "Simplified Chinese",
-        style_preference: str = "",
     ):
         self.logger = get_logger()
         self.llm_serving = llm_serving
         self.language = language
-        self.style_preference = style_preference
 
     @staticmethod
     def get_desc(lang: str = "zh"):
@@ -59,10 +57,9 @@ class InfographicPartBaseGenerator(OperatorABC):
                 "输入参数：\n"
                 "- llm_serving: LLM 服务对象\n"
                 "- language: 语言，默认 'Simplified Chinese'\n"
-                "- style_preference: 风格偏好，默认 ''\n"
                 "- input_topic_key: 输入主题字段名\n"
                 "- input_content_key: 输入内容字段名\n"
-                "- input_previous_outputs_key: 输入前序输出字段列表\n"
+                "- input_previous_outputs_key: 输入前序输出字段列表（包含 style_selector 输出）\n"
                 "- output_key: 输出字段名\n"
                 "输出参数：\n"
                 "- DataFrame 包含生成的部分 JSON\n"
@@ -91,18 +88,38 @@ class InfographicPartBaseGenerator(OperatorABC):
         aspect_ratio: str,
         language: str,
         content_description: str,
-        style_preference: str,
         previous_output: str = "",
+        style_selector_output: dict = None,
     ) -> str:
         """Format the prompt with input values"""
-        return (
+        prompt = (
             self.PROMPT_TEMPLATE.replace("{topic}", topic)
             .replace("{aspect_ratio}", aspect_ratio)
             .replace("{language}", language)
             .replace("{content_description}", content_description)
-            .replace("{style_preference}", style_preference)
             .replace("{previous_output}", previous_output)
         )
+        
+        # Inject style_selector output if available
+        if style_selector_output:
+            prompt = prompt.replace(
+                "{Visual_Aesthetics}", 
+                style_selector_output.get("Visual_Aesthetics", "")
+            )
+            prompt = prompt.replace(
+                "{Medium_and_Material}", 
+                style_selector_output.get("Medium_and_Material", "")
+            )
+            prompt = prompt.replace(
+                "{Atmosphere_Setting}", 
+                style_selector_output.get("Atmosphere_Setting", "")
+            )
+            prompt = prompt.replace(
+                "{Image_Quality}", 
+                style_selector_output.get("Image_Quality", "")
+            )
+        
+        return prompt
 
     def run(
         self,
@@ -119,7 +136,7 @@ class InfographicPartBaseGenerator(OperatorABC):
             storage: DataFlowStorage instance
             input_topic_key: Input topic field name
             input_content_key: Input content description field name
-            input_previous_outputs_key: Input previous part output field names
+            input_previous_outputs_key: Input previous part output field names (including style_selector)
             output_key: Output field name
 
         Returns:
@@ -147,16 +164,29 @@ class InfographicPartBaseGenerator(OperatorABC):
             # Get random aspect ratio based on weights
             aspect_ratio = self._get_random_aspect_ratio()
 
-            # Use instance variables for language and style_preference
+            # Use instance variable for language
             language = self.language
-            style_preference = self.style_preference
 
             # Get previous output if provided
             previous_output = ""
+            style_selector_output = None
+            
             if input_previous_outputs_key:
                 prev_data = {}
                 for k in input_previous_outputs_key:
                     prev_data.update(row.get(k, {}))
+                
+                # Extract style_selector output if it exists
+                if "selected_style" in prev_data:
+                    style_data = prev_data["selected_style"]
+                    if isinstance(style_data, dict):
+                        style_selector_output = {
+                            "Visual_Aesthetics": style_data.get("Visual_Aesthetics", ""),
+                            "Medium_and_Material": style_data.get("Medium_and_Material", ""),
+                            "Atmosphere_Setting": style_data.get("Atmosphere_Setting", ""),
+                            "Image_Quality": style_data.get("Image_Quality", ""),
+                        }
+                
                 previous_output = json.dumps(prev_data, ensure_ascii=False, indent=2)
 
             llm_input = self._format_prompt(
@@ -164,8 +194,8 @@ class InfographicPartBaseGenerator(OperatorABC):
                 aspect_ratio=aspect_ratio,
                 language=language,
                 content_description=content_description,
-                style_preference=style_preference,
                 previous_output=previous_output,
+                style_selector_output=style_selector_output,
             )
 
             llm_inputs.append(llm_input)

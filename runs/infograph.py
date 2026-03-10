@@ -1,7 +1,7 @@
 import os
 
 from dataflow.pipeline.Pipeline import StreamBatchedPipelineABC
-from dataflow.pipeline.plugin import S3CacheStorage, FileCacheStorage
+from dataflow.pipeline.plugin import S3CacheStorage
 from dataflow.utils.s3_plugin import (
     S3JsonlStorage,
     get_s3_client,
@@ -9,6 +9,9 @@ from dataflow.utils.s3_plugin import (
 )
 from dataflow.serving.api_llm_serving_request import APILLMServing_request
 
+from dataflow_extensions.operators.infographic.parts.style_selector import (
+    InfographicStyleSelector,
+)
 from dataflow_extensions.operators.infographic.parts.part1_config import (
     InfographicPart1ConfigGenerator,
 )
@@ -36,15 +39,18 @@ from dataflow_extensions.operators.infographic.parts.merger import (
 
 STD_KEYS = ["prompt", "response"]
 # STD_KEYS = ["remark", "content"]
+
+# Output keys for each part (excluding part6_interaction)
 PART_KEYS = [
-    "Infographic_Global_Configuration",
-    "Visual_Style",
-    "Headline_Art_System",
-    "Content_Label_System",
-    "Core_Content_Elements_(Nodes)",
-    "Hard_Constraints",
-    "Rendering_Parameters_and_Negatives",
-    "generated_prompt",
+    "selected_style",          # 0: style_selector output
+    "part1_config",            # 1: Infographic_Global_Configuration
+    "part2_visual",            # 2: Visual_Style
+    "part3_headline",          # 3: Headline_Art_System
+    "part4_label",             # 4: Content_Label_System
+    "part5_nodes",             # 5: Core_Content_Elements_Nodes
+    "part7_constraints",       # 6: Hard_Constraints (skip part6)
+    "part8_rendering",         # 7: Rendering_Parameters_and_Negatives
+    "generated_prompt",        # 8: Merged output
 ]
 
 
@@ -74,98 +80,104 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             f"{s3_output_dir}",
         )
 
-        self.serving1 = APILLMServing_request(
+        # Create LLM serving instance
+        self.llm_serving = APILLMServing_request(
             api_url="http://app-88a9254ffb6c40a7a4b74b36abc25fea.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions",
             model_name="/data/share/models/Qwen3.5-122B-A10B/",
             max_workers=max_workers,
             temperature=0.1,
         )
-        self.op1 = InfographicPart1ConfigGenerator(
-            self.serving1,
-            style_preference="教育/知识",
-        )
-        self.op2 = InfographicPart2VisualGenerator(
-            self.serving1,
-            style_preference="教育/知识",
-        )
-        self.op3 = InfographicPart3HeadlineGenerator(
-            self.serving1,
-            style_preference="教育/知识",
-        )
-        self.op4 = InfographicPart4LabelGenerator(
-            self.serving1,
-            style_preference="教育/知识",
-        )
-        self.op5 = InfographicPart5NodesGenerator(
-            self.serving1,
-            style_preference="教育/知识",
-        )
-        self.op6 = InfographicPart7ConstraintsGenerator(
-            self.serving1,
-            style_preference="教育/知识",
-        )
-        self.op7 = InfographicPart8RenderingGenerator(
-            self.serving1,
-            style_preference="教育/知识",
-        )
-        self.op8 = InfographicPromptMerger()
+        
+        # Create operators (part6_interaction excluded)
+        self.style_selector = InfographicStyleSelector(self.llm_serving)
+        self.op1 = InfographicPart1ConfigGenerator(self.llm_serving)
+        self.op2 = InfographicPart2VisualGenerator(self.llm_serving)
+        self.op3 = InfographicPart3HeadlineGenerator(self.llm_serving)
+        self.op4 = InfographicPart4LabelGenerator(self.llm_serving)
+        self.op5 = InfographicPart5NodesGenerator(self.llm_serving)
+        self.op6 = InfographicPart7ConstraintsGenerator(self.llm_serving)  # part7 -> op6
+        self.op7 = InfographicPart8RenderingGenerator(self.llm_serving)   # part8 -> op7
+        self.merger = InfographicPromptMerger()
 
     def forward(self):
+        # Step 0: Style Selector - selects and customizes style based on topic/content
+        self.style_selector.run(
+            self.storage.step(),
+            STD_KEYS[0],  # input_topic_key
+            STD_KEYS[1],  # input_content_key
+            PART_KEYS[0],  # output_key (selected_style)
+        )
+        
+        # Step 1: Part 1 - Global Configuration (uses style_selector output)
         self.op1.run(
             self.storage.step(),
-            STD_KEYS[0],
-            STD_KEYS[1],
-            PART_KEYS[:0],
-            PART_KEYS[0],
+            STD_KEYS[0],  # input_topic_key
+            STD_KEYS[1],  # input_content_key
+            [PART_KEYS[0]],  # input_previous_outputs_key (includes style_selector)
+            PART_KEYS[1],  # output_key
         )
+        
+        # Step 2: Part 2 - Visual Style (uses style_selector + part1 output)
         self.op2.run(
             self.storage.step(),
             STD_KEYS[0],
             STD_KEYS[1],
-            PART_KEYS[:1],
-            PART_KEYS[1],
+            [PART_KEYS[0], PART_KEYS[1]],  # style_selector + part1
+            PART_KEYS[2],
         )
+        
+        # Step 3: Part 3 - Headline Art System (uses style_selector + part1-2)
         self.op3.run(
             self.storage.step(),
             STD_KEYS[0],
             STD_KEYS[1],
-            PART_KEYS[:2],
-            PART_KEYS[2],
+            [PART_KEYS[0], PART_KEYS[1], PART_KEYS[2]],
+            PART_KEYS[3],
         )
+        
+        # Step 4: Part 4 - Content Label System (uses style_selector + part1-3)
         self.op4.run(
             self.storage.step(),
             STD_KEYS[0],
             STD_KEYS[1],
-            PART_KEYS[:3],
-            PART_KEYS[3],
+            [PART_KEYS[0], PART_KEYS[1], PART_KEYS[2], PART_KEYS[3]],
+            PART_KEYS[4],
         )
+        
+        # Step 5: Part 5 - Core Content Nodes (uses style_selector + part1-4)
         self.op5.run(
             self.storage.step(),
             STD_KEYS[0],
             STD_KEYS[1],
-            PART_KEYS[:4],
-            PART_KEYS[4],
+            [PART_KEYS[0], PART_KEYS[1], PART_KEYS[2], PART_KEYS[3], PART_KEYS[4]],
+            PART_KEYS[5],
         )
+        
+        # Step 6: Part 7 - Hard Constraints (uses style_selector + part1-5, skip part6)
         self.op6.run(
             self.storage.step(),
             STD_KEYS[0],
             STD_KEYS[1],
-            PART_KEYS[:5],
-            PART_KEYS[5],
+            [PART_KEYS[0], PART_KEYS[1], PART_KEYS[2], PART_KEYS[3], PART_KEYS[4], PART_KEYS[5]],
+            PART_KEYS[6],
         )
+        
+        # Step 7: Part 8 - Rendering Parameters (uses style_selector + part1-5, part7)
         self.op7.run(
             self.storage.step(),
             STD_KEYS[0],
             STD_KEYS[1],
-            PART_KEYS[:6],
-            PART_KEYS[6],
+            [PART_KEYS[0], PART_KEYS[1], PART_KEYS[2], PART_KEYS[3], PART_KEYS[4], PART_KEYS[5], PART_KEYS[6]],
+            PART_KEYS[7],
         )
-        self.op8.run(
+        
+        # Step 8: Merger - merges all parts into final generated_prompt
+        self.merger.run(
             self.storage.step(),
             STD_KEYS[0],
             STD_KEYS[1],
-            PART_KEYS[:7],
-            PART_KEYS[7],
+            [PART_KEYS[1], PART_KEYS[2], PART_KEYS[3], PART_KEYS[4], PART_KEYS[5], PART_KEYS[6], PART_KEYS[7]],
+            PART_KEYS[8],
         )
 
 
