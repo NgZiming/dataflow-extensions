@@ -74,6 +74,14 @@ Each array must have at least 5 items. Output pure JSON only, no markdown.
     OUTPUT_KEY = "part7_constraints"
     PART_NAME = "constraints"
 
+    def __init__(
+        self,
+        llm_serving: LLMServingABC,
+        language: str = "Simplified Chinese",
+        style_preference: str = "",
+    ):
+        super().__init__(llm_serving, language, style_preference)
+
     @staticmethod
     def get_desc(lang: str = "zh"):
         if lang == "zh":

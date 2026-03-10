@@ -7,6 +7,7 @@ from dataflow.core import LLMServingABC
 
 import json
 import re
+import random
 
 
 class InfographicPartBaseGenerator(OperatorABC):
@@ -23,9 +24,30 @@ class InfographicPartBaseGenerator(OperatorABC):
     OUTPUT_KEY = "part_output"
     PART_NAME = "base"
 
-    def __init__(self, llm_serving: LLMServingABC):
+    # Default aspect ratio weights
+    ASPECT_RATIO_WEIGHTS = [
+        {"ratio": "1:1", "weight": 0.2},
+        {"ratio": "9:16", "weight": 0.2},
+        {"ratio": "16:9", "weight": 0.2},
+        {"ratio": "3:4", "weight": 0.06},
+        {"ratio": "4:3", "weight": 0.06},
+        {"ratio": "3:2", "weight": 0.06},
+        {"ratio": "2:3", "weight": 0.06},
+        {"ratio": "5:4", "weight": 0.06},
+        {"ratio": "4:5", "weight": 0.06},
+        {"ratio": "21:9", "weight": 0.04},
+    ]
+
+    def __init__(
+        self,
+        llm_serving: LLMServingABC,
+        language: str = "Simplified Chinese",
+        style_preference: str = "",
+    ):
         self.logger = get_logger()
         self.llm_serving = llm_serving
+        self.language = language
+        self.style_preference = style_preference
 
     @staticmethod
     def get_desc(lang: str = "zh"):
@@ -34,10 +56,12 @@ class InfographicPartBaseGenerator(OperatorABC):
                 f"生成信息图提示的 {OPERATOR_REGISTRY.register.__name__} 部分。\n"
                 "输入参数：\n"
                 "- llm_serving: LLM 服务对象\n"
-                "- input_topic_key: 输入主题字段名，默认 'topic'\n"
-                "- input_content_key: 输入内容字段名，默认 'content_description'\n"
-                "- input_previous_output_key: 输入前序输出字段名，可选\n"
-                "- output_key: 输出字段名，默认 '{OUTPUT_KEY}'\n"
+                "- language: 语言，默认 'Simplified Chinese'\n"
+                "- style_preference: 风格偏好，默认 ''\n"
+                "- input_topic_key: 输入主题字段名\n"
+                "- input_content_key: 输入内容字段名\n"
+                "- input_previous_output_keys: 输入前序输出字段列表\n"
+                "- output_key: 输出字段名\n"
                 "输出参数：\n"
                 "- DataFrame 包含生成的部分 JSON\n"
             )
@@ -52,6 +76,12 @@ class InfographicPartBaseGenerator(OperatorABC):
         cleaned = re.sub(r"\n?```$", "", cleaned, flags=re.IGNORECASE)
         cleaned = cleaned.strip()
         return cleaned
+
+    def _get_random_aspect_ratio(self) -> str:
+        """Get a random aspect ratio based on weights"""
+        ratios = [item["ratio"] for item in self.ASPECT_RATIO_WEIGHTS]
+        weights = [item["weight"] for item in self.ASPECT_RATIO_WEIGHTS]
+        return random.choices(ratios, weights=weights, k=1)[0]
 
     def _format_prompt(
         self,
@@ -87,8 +117,8 @@ class InfographicPartBaseGenerator(OperatorABC):
             storage: DataFlowStorage instance
             input_topic_key: Input topic field name
             input_content_key: Input content description field name
-            input_previous_output_key: Input previous part output field name (optional)
-            output_key: Output field name (defaults to OUTPUT_KEY)
+            input_previous_output_keys: Input previous part output field names
+            output_key: Output field name
 
         Returns:
             output_key: The output field name
@@ -112,10 +142,12 @@ class InfographicPartBaseGenerator(OperatorABC):
 
             content_description = row.get(input_content_key, "")
 
-            # Get aspect ratio from existing data or use default
-            aspect_ratio = row.get("aspect_ratio", "3:4")
-            language = row.get("language", "Simplified Chinese")
-            style_preference = row.get("style_preference", "")
+            # Get random aspect ratio based on weights
+            aspect_ratio = self._get_random_aspect_ratio()
+
+            # Use instance variables for language and style_preference
+            language = self.language
+            style_preference = self.style_preference
 
             # Get previous output if provided
             previous_output = ""

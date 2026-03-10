@@ -72,6 +72,14 @@ Output pure JSON only, no markdown.
     OUTPUT_KEY = "part1_config"
     PART_NAME = "config"
 
+    def __init__(
+        self,
+        llm_serving: LLMServingABC,
+        language: str = "Simplified Chinese",
+        style_preference: str = "",
+    ):
+        super().__init__(llm_serving, language, style_preference)
+
     @staticmethod
     def get_desc(lang: str = "zh"):
         if lang == "zh":

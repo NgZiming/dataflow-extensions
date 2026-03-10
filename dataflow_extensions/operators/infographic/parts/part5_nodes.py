@@ -82,6 +82,14 @@ Create 4-8 nodes based on content_description and previous_output. Output pure J
     OUTPUT_KEY = "part5_nodes"
     PART_NAME = "nodes"
 
+    def __init__(
+        self,
+        llm_serving: LLMServingABC,
+        language: str = "Simplified Chinese",
+        style_preference: str = "",
+    ):
+        super().__init__(llm_serving, language, style_preference)
+
     @staticmethod
     def get_desc(lang: str = "zh"):
         if lang == "zh":

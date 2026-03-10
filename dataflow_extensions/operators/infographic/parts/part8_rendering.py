@@ -62,11 +62,17 @@ Output pure JSON only, no markdown.
     OUTPUT_KEY = "part8_rendering"
     PART_NAME = "rendering"
 
+    def __init__(
+        self,
+        llm_serving: LLMServingABC,
+        language: str = "Simplified Chinese",
+        style_preference: str = "",
+    ):
+        super().__init__(llm_serving, language, style_preference)
+
     @staticmethod
     def get_desc(lang: str = "zh"):
         if lang == "zh":
-            return (
-                "生成信息图提示的渲染参数部分（Rendering_Parameters_and_Negatives）。"
-            )
+            return "生成信息图提示的渲染参数部分（Rendering_Parameters_and_Negatives）。"
         else:
             return "Generates the Rendering_Parameters_and_Negatives section of infographic prompt."
