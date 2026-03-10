@@ -22,10 +22,10 @@ You are a professional Infographic Visual Design Expert. Generate ONLY the JSON 
   "Core_Content_Elements_Nodes": [
     {
       "Node_ID": "<Unique ID>",
-      "Visual_Anchor_Description": "<Detailed visual description>",
+      "Visual_Anchor_Description": "<AI image generation instruction: describe visual elements like icons, graphics, scenes>",
       "Text_Label_Content": {
-        "Headline": "<Node headline>",
-        "Description": "<50-100 word detailed description>",
+        "Headline": "<Node deadline text that displayed in image>",
+        "Description": "<Detailed description text displayed in image>",
         "Text_Color_Annotation": {
           "Emphasis_Word": "<Words to emphasize>",
           "Color_Value": "<Color description>"
@@ -69,8 +69,8 @@ Do NOT limit yourself to the Field Reference Values below. Use them as inspirati
 |-------|-----------------|
 | **Node_ID** | `CATEGORY_DOCS: 证件与资金` / `CATEGORY_CLOTHING: 衣物与穿搭` / `CATEGORY_CARE: 洗漱与护肤` / `CATEGORY_TECH: 电子与杂物` / `STEP_1` / `STEP_2` / `NODE_1` / `MAIN_VISUAL` / `ZONE_VISION` |
 | **Visual_Anchor_Description** | Based on content_description and previous_output's Layout_Architecture and Medium_and_Material, e.g., "左上角的首个模块，带有护照或银行卡的微型线框图标" / "右上角的模块，带有一个衣架或折叠 T 恤的微型图标" / "中央圆形 AI 芯片图标，3D 渲染带金属质感，位于中心顶部" |
-| **Text_Label_Content.Headline** | Short node title based on content_description (max 10 characters), e.g., "核心证件与资金 (Documents)", "衣物与配饰 (Clothing)" |
-| **Text_Label_Content.Description** | 50-100 words explaining the node's content based on content_description, e.g., "□ 身份证/护照及复印件\n□ 信用卡与少量现金\n□ 驾照/交通卡\n□ 酒店与机票预订单" |
+| **Text_Label_Content.Headline** | Short node title directly displayed in image (max 10 characters, NO generation instructions), e.g., "核心证件与资金", "衣物与配饰" |
+| **Text_Label_Content.Description** | Description text directly displayed in image (NO generation instructions), e.g., "□ 身份证/护照及复印件\n□ 信用卡与少量现金" |
 | **Text_Color_Annotation.Emphasis_Word** | Based on content_description, e.g., "核心证件", "衣物与配饰", "降噪耳机" |
 | **Text_Color_Annotation.Color_Value** | Match with previous_output's General_Color: e.g., "沉稳黑", "深灰色", "活力橙", "番茄红 (Tomato Red)", "深海蓝 (Navy Blue)" |
 | **Typography_Fine_tuning.Font_Size** | `Level 1` - Largest / `Level 2` - Second largest / `Level 3` - Medium / `Level 4` - Smallest |
