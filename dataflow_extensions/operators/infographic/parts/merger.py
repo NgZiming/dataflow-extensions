@@ -37,7 +37,7 @@ class InfographicPromptMerger(OperatorABC):
         storage: DataFlowStorage,
         input_topic_key: str,
         input_content_key: str,
-        input_previous_output_keys: list[str],
+        input_previous_outputs_key: list[str],
         output_key: str = "generated_prompt",
     ):
         """
@@ -58,7 +58,7 @@ class InfographicPromptMerger(OperatorABC):
 
         # Check which parts exist
         existing_parts = [
-            k for k in input_previous_output_keys if k in dataframe.columns
+            k for k in input_previous_outputs_key if k in dataframe.columns
         ]
         self.logger.info(f"Found {len(existing_parts)} parts: {existing_parts}")
 

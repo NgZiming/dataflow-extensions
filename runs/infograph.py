@@ -35,6 +35,7 @@ from dataflow_extensions.operators.infographic.parts.merger import (
 )
 
 STD_KEYS = ["prompt", "response"]
+# STD_KEYS = ["remark", "content"]
 PART_KEYS = [
     "Infographic_Global_Configuration",
     "Visual_Style",
@@ -174,29 +175,29 @@ def main():
     s3_sk = os.environ.get("SK", "")
     os.environ["DF_API_KEY"] = "EMPTY"
 
-    client = get_s3_client(s3_ep, s3_ak, s3_sk)
-    s3_input_files = list(
-        [
-            x
-            for x, _ in list_s3_objects_detailed(
-                client,
-                "s3://pedia-doc-ai/wuziming/science-daily/",
-            )
-        ]
-    )
+    # client = get_s3_client(s3_ep, s3_ak, s3_sk)
+    # s3_input_files = list(
+    #     [
+    #         x
+    #         for x, _ in list_s3_objects_detailed(
+    #             client,
+    #             "s3://pedia-doc-ai/wuziming/science-daily/",
+    #         )
+    #     ]
+    # )
 
     pipeline = InfoGraphPipeline(
-        s3_output_dir="s3://pedia-doc-ai/wuziming/science-daily-flow/v7/",
-        # s3_output_dir="s3://pedia-doc-ai/wuziming/iwwc-head-flow/v0/",
-        # s3_input_files=["s3://pedia-doc-ai/wuziming/iwwc-head-20000.jsonl"],
-        s3_input_files=s3_input_files,
+        # s3_output_dir="s3://pedia-doc-ai/wuziming/science-daily-flow/v7/",
+        s3_output_dir="s3://pedia-doc-ai/wuziming/iwwc-head-flow/v0/",
+        s3_input_files=["s3://pedia-doc-ai/wuziming/iwwc-head-20000.jsonl"],
+        # s3_input_files=s3_input_files,
         s3_ep=s3_ep,
         s3_ak=s3_ak,
         s3_sk=s3_sk,
         max_workers=60,
     )
     pipeline.compile()
-    pipeline.forward(batch_size=10_000)
+    pipeline.forward(batch_size=1_000)
 
 
 if __name__ == "__main__":
