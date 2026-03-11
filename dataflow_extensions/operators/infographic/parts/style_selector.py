@@ -361,7 +361,8 @@ You are an expert visual design consultant with creative freedom. Analyze the in
             generated_outputs = [""] * len(llm_inputs)
 
         # Step 3: Parse all results
-        results = []
+        results = [None] * len(dataframe)  # Pre-allocate to match dataframe length
+        valid_count = 0
         for i, output in enumerate(generated_outputs):
             original_idx = input_indices[i]
 
@@ -371,26 +372,29 @@ You are an expert visual design consultant with creative freedom. Analyze the in
             cleaned = self._clean_json_output(output)
 
             if not cleaned:
-                self.logger.debug(f"Row {original_idx}: Empty LLM output, dropped")
+                self.logger.debug(f"Row {original_idx}: Empty LLM output, skipped")
             else:
                 result = self._parse_llm_result(cleaned, original_idx)
                 if len(result) > 0:
-                    results.append(result)
+                    results[original_idx] = result
+                    valid_count += 1
                     self.logger.debug(
                         f"Row {original_idx}: Style='{result['style_name']}' "
                         f"(base='{result.get('base_style', 'custom')}', confidence: {result.get('confidence', 0):.2f})"
                     )
                 else:
                     self.logger.debug(
-                        f"Row {original_idx}: Invalid LLM output, dropped"
+                        f"Row {original_idx}: Invalid LLM output, skipped"
                     )
 
         # Step 4: Update dataframe
-        if len(results) == 0:
+        if valid_count == 0:
             self.logger.error("No valid style selections generated")
             dataframe = dataframe.head(0)
         else:
             dataframe[self.output_key] = results
+        # Filter out rows with None values
+        dataframe = dataframe[dataframe[self.output_key].notna()]
 
         # Save
         output_file = storage.write(dataframe)
