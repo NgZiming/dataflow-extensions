@@ -11,7 +11,7 @@ class InfographicPromptMerger(OperatorABC):
     """
     Infographic Prompt Merger
 
-    Merges 8 separate parts into a single complete JSON object.
+    Merges 4 combined parts into a single complete JSON object.
     """
 
     def __init__(self):
@@ -21,14 +21,14 @@ class InfographicPromptMerger(OperatorABC):
     def get_desc(lang: str = "zh"):
         if lang == "zh":
             return (
-                "合并 8 个独立的信息图提示部分为一个完整的 JSON 对象。\n"
-                "输入字段：part1_config, part2_visual, ..., part8_rendering\n"
+                "合并 4 个独立的信息图部分为一个完整的 JSON 对象。\n"
+                "输入字段：part12_config_style, part34_text_system, part5_nodes, part78_final_constraints\n"
                 "输出字段：generated_prompt"
             )
         else:
             return (
-                "Merges 8 separate infographic prompt parts into a single complete JSON object.\n"
-                "Input fields: part1_config, part2_visual, ..., part8_rendering\n"
+                "Merges 4 combined infographic parts into a single complete JSON object.\n"
+                "Input fields: part12_config_style, part34_text_system, part5_nodes, part78_final_constraints\n"
                 "Output field: generated_prompt"
             )
 
@@ -41,7 +41,7 @@ class InfographicPromptMerger(OperatorABC):
         output_key: str = "generated_prompt",
     ):
         """
-        Merge 8 parts into a single JSON object
+        Merge 4 combined parts into a single JSON object
 
         Args:
             storage: DataFlowStorage instance
@@ -56,7 +56,7 @@ class InfographicPromptMerger(OperatorABC):
         dataframe: pd.DataFrame = storage.read("dataframe")
         self.logger.info(f"Loaded {len(dataframe)} rows for merging")
 
-        # Check which parts exist
+        # Check which parts exist (new combined parts)
         existing_parts = [
             k for k in input_previous_outputs_key if k in dataframe.columns
         ]
