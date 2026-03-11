@@ -12,26 +12,17 @@ from dataflow.serving.api_llm_serving_request import APILLMServing_request
 from dataflow_extensions.operators.infographic.parts.style_selector import (
     InfographicStyleSelector,
 )
-from dataflow_extensions.operators.infographic.parts.part1_config import (
-    InfographicPart1ConfigGenerator,
+from dataflow_extensions.operators.infographic.parts.part12_config_style import (
+    InfographicPart12ConfigStyleGenerator,
 )
-from dataflow_extensions.operators.infographic.parts.part2_visual import (
-    InfographicPart2VisualGenerator,
-)
-from dataflow_extensions.operators.infographic.parts.part3_headline import (
-    InfographicPart3HeadlineGenerator,
-)
-from dataflow_extensions.operators.infographic.parts.part4_label import (
-    InfographicPart4LabelGenerator,
+from dataflow_extensions.operators.infographic.parts.part34_text_system import (
+    InfographicPart34TextSystemGenerator,
 )
 from dataflow_extensions.operators.infographic.parts.part5_nodes import (
     InfographicPart5NodesGenerator,
 )
-from dataflow_extensions.operators.infographic.parts.part7_constraints import (
-    InfographicPart7ConstraintsGenerator,
-)
-from dataflow_extensions.operators.infographic.parts.part8_rendering import (
-    InfographicPart8RenderingGenerator,
+from dataflow_extensions.operators.infographic.parts.part78_final_constraints import (
+    InfographicPart78FinalConstraintsGenerator,
 )
 from dataflow_extensions.operators.infographic.parts.merger import (
     InfographicPromptMerger,
@@ -40,17 +31,14 @@ from dataflow_extensions.operators.infographic.parts.merger import (
 # STD_KEYS = ["prompt", "response"]
 STD_KEYS = ["remark", "content"]
 
-# Output keys for each part (excluding part6_interaction)
+# Output keys for each part (4 combined parts)
 PART_KEYS = [
     "selected_style",  # 0: style_selector output
-    "part1_config",  # 1: Infographic_Global_Configuration
-    "part2_visual",  # 2: Visual_Style
-    "part3_headline",  # 3: Headline_Art_System
-    "part4_label",  # 4: Content_Label_System
-    "part5_nodes",  # 5: Core_Content_Elements_Nodes
-    "part7_constraints",  # 6: Hard_Constraints (skip part6)
-    "part8_rendering",  # 7: Rendering_Parameters_and_Negatives
-    "generated_prompt",  # 8: Merged output
+    "part12_config_style",  # 1: Infographic_Global_Configuration + Visual_Style (Part 1+2)
+    "part34_text_system",  # 2: Headline_Art_System + Content_Label_System (Part 3+4)
+    "part5_nodes",  # 3: Core_Content_Elements_Nodes (Part 5)
+    "part78_final_constraints",  # 4: Hard_Constraints + Rendering_Parameters_and_Negatives (Part 7+8)
+    "generated_prompt",  # 5: Merged output
 ]
 
 
@@ -88,17 +76,14 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             temperature=0.1,
         )
 
-        # Create operators (part6_interaction excluded)
+        # Create operators (4 combined parts)
         self.style_selector = InfographicStyleSelector(self.llm_serving)
-        self.op1 = InfographicPart1ConfigGenerator(self.llm_serving)
-        self.op2 = InfographicPart2VisualGenerator(self.llm_serving)
-        self.op3 = InfographicPart3HeadlineGenerator(self.llm_serving)
-        self.op4 = InfographicPart4LabelGenerator(self.llm_serving)
-        self.op5 = InfographicPart5NodesGenerator(self.llm_serving)
-        self.op6 = InfographicPart7ConstraintsGenerator(
+        self.op1 = InfographicPart12ConfigStyleGenerator(self.llm_serving)  # Part 1+2
+        self.op2 = InfographicPart34TextSystemGenerator(self.llm_serving)  # Part 3+4
+        self.op3 = InfographicPart5NodesGenerator(self.llm_serving)  # Part 5
+        self.op4 = InfographicPart78FinalConstraintsGenerator(
             self.llm_serving
-        )  # part7 -> op6
-        self.op7 = InfographicPart8RenderingGenerator(self.llm_serving)  # part8 -> op7
+        )  # Part 7+8
         self.merger = InfographicPromptMerger()
 
     def forward(self):
@@ -110,7 +95,7 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             PART_KEYS[0],  # output_key (selected_style)
         )
 
-        # Step 1: Part 1 - Global Configuration (uses style_selector output)
+        # Step 1: Part 1+2 - Global Configuration + Visual Style (uses style_selector output)
         self.op1.run(
             self.storage.step(),
             STD_KEYS[0],  # input_topic_key
@@ -119,16 +104,16 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             PART_KEYS[1],  # output_key
         )
 
-        # Step 2: Part 2 - Visual Style (uses style_selector + part1 output)
+        # Step 2: Part 3+4 - Text System (Headline + Label) (uses style_selector + part12)
         self.op2.run(
             self.storage.step(),
             STD_KEYS[0],
             STD_KEYS[1],
-            [PART_KEYS[0], PART_KEYS[1]],  # style_selector + part1
+            [PART_KEYS[0], PART_KEYS[1]],  # style_selector + part12_config_style
             PART_KEYS[2],
         )
 
-        # Step 3: Part 3 - Headline Art System (uses style_selector + part1-2)
+        # Step 3: Part 5 - Core Content Nodes (uses style_selector + part12 + part34)
         self.op3.run(
             self.storage.step(),
             STD_KEYS[0],
@@ -137,7 +122,7 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             PART_KEYS[3],
         )
 
-        # Step 4: Part 4 - Content Label System (uses style_selector + part1-3)
+        # Step 4: Part 7+8 - Hard Constraints + Rendering (uses style_selector + part12 + part34 + part5)
         self.op4.run(
             self.storage.step(),
             STD_KEYS[0],
@@ -146,63 +131,18 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             PART_KEYS[4],
         )
 
-        # Step 5: Part 5 - Core Content Nodes (uses style_selector + part1-4)
-        self.op5.run(
-            self.storage.step(),
-            STD_KEYS[0],
-            STD_KEYS[1],
-            [PART_KEYS[0], PART_KEYS[1], PART_KEYS[2], PART_KEYS[3], PART_KEYS[4]],
-            PART_KEYS[5],
-        )
-
-        # Step 6: Part 7 - Hard Constraints (uses style_selector + part1-5, skip part6)
-        self.op6.run(
-            self.storage.step(),
-            STD_KEYS[0],
-            STD_KEYS[1],
-            [
-                PART_KEYS[0],
-                PART_KEYS[1],
-                PART_KEYS[2],
-                PART_KEYS[3],
-                PART_KEYS[4],
-                PART_KEYS[5],
-            ],
-            PART_KEYS[6],
-        )
-
-        # Step 7: Part 8 - Rendering Parameters (uses style_selector + part1-5, part7)
-        self.op7.run(
-            self.storage.step(),
-            STD_KEYS[0],
-            STD_KEYS[1],
-            [
-                PART_KEYS[0],
-                PART_KEYS[1],
-                PART_KEYS[2],
-                PART_KEYS[3],
-                PART_KEYS[4],
-                PART_KEYS[5],
-                PART_KEYS[6],
-            ],
-            PART_KEYS[7],
-        )
-
-        # Step 8: Merger - merges all parts into final generated_prompt
+        # Step 5: Merger - merges all 4 parts into final generated_prompt
         self.merger.run(
             self.storage.step(),
             STD_KEYS[0],
             STD_KEYS[1],
             [
-                PART_KEYS[1],
-                PART_KEYS[2],
-                PART_KEYS[3],
-                PART_KEYS[4],
-                PART_KEYS[5],
-                PART_KEYS[6],
-                PART_KEYS[7],
+                PART_KEYS[1],  # part12_config_style
+                PART_KEYS[2],  # part34_text_system
+                PART_KEYS[3],  # part5_nodes
+                PART_KEYS[4],  # part78_final_constraints
             ],
-            PART_KEYS[8],
+            PART_KEYS[5],
         )
 
 
@@ -224,9 +164,7 @@ def main():
     )
 
     pipeline = InfoGraphPipeline(
-        s3_output_dir="s3://pedia-doc-ai/wuziming/science-daily-flow/v10/",
-        # s3_output_dir="s3://pedia-doc-ai/wuziming/iwwc-head-flow/v0/",
-        # s3_input_files=["s3://pedia-doc-ai/wuziming/iwwc-head-20000.jsonl"],
+        s3_output_dir="s3://pedia-doc-ai/wuziming/science-daily-flow/v11/",
         s3_input_files=s3_input_files,
         s3_ep=s3_ep,
         s3_ak=s3_ak,
