@@ -176,22 +176,12 @@ class InfographicPartBaseGenerator(OperatorABC):
                 for k in input_previous_outputs_key:
                     prev_data.update(row.get(k, {}))
 
-                # Extract style_selector output if it exists
-                if "selected_style" in prev_data:
-                    style_data = prev_data["selected_style"]
-                    if isinstance(style_data, dict):
-                        style_selector_output = {
-                            "Visual_Aesthetics": style_data.get(
-                                "Visual_Aesthetics", ""
-                            ),
-                            "Medium_and_Material": style_data.get(
-                                "Medium_and_Material", ""
-                            ),
-                            "Atmosphere_Setting": style_data.get(
-                                "Atmosphere_Setting", ""
-                            ),
-                            "Image_Quality": style_data.get("Image_Quality", ""),
-                        }
+                style_selector_output = {
+                    "Visual_Aesthetics": prev_data.get("Visual_Aesthetics", []),
+                    "Medium_and_Material": prev_data.get("Medium_and_Material", []),
+                    "Atmosphere_Setting": prev_data.get("Atmosphere_Setting", []),
+                    "Image_Quality": prev_data.get("Image_Quality", []),
+                }
 
                 previous_output = json.dumps(prev_data, ensure_ascii=False, indent=2)
 
