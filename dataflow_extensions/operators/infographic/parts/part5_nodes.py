@@ -59,10 +59,6 @@ class InfographicPart5NodesGenerator(InfographicPartBaseGenerator):
           "Color_Value": "<颜色描述>"
         }
       },
-      "Typography_Fine_tuning": {
-        "Font_Size": "<字号等级 1-4>",
-        "Position_Leader_Line": "<位置和引线描述>"
-      }
     }
   ]
 }
@@ -119,8 +115,6 @@ class InfographicPart5NodesGenerator(InfographicPartBaseGenerator):
 | **Text_Label_Content.Description** | 直接显示在图中的描述（**无生成指令**），如："□ 身份证/护照及复印件\\n□ 信用卡与少量现金" |
 | **Text_Color_Annotation.Emphasis_Word** | 根据内容描述，如："核心证件"，"衣物与配饰"，"降噪耳机" |
 | **Text_Color_Annotation.Color_Value** | 匹配 Content_Label_System.General_Color，如："沉稳黑"，"深灰色"，"活力橙"，"番茄红 (Tomato Red)"，"深海蓝 (Navy Blue)" |
-| **Typography_Fine_tuning.Font_Size** | `Level 1` - 最大 / `Level 2` - 第二大 / `Level 3` - 中等 / `Level 4` - 最小 |
-| **Typography_Fine_tuning.Position_Leader_Line** | 根据 Part 1 的 Layout_Architecture，如："占据左上角最重要的视觉首位" / "位于右上角，列表项相对较多" / "Positioned bottom-right with curved leader line connecting to icon" |
 
 **✅ 输出前自检:**
 1. 节点数量是否根据 style_selector 的 Visual_Aesthetics 和 Atmosphere_Setting 风格关键词动态决定？

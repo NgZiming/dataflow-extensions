@@ -37,20 +37,20 @@ from dataflow_extensions.operators.infographic.parts.merger import (
     InfographicPromptMerger,
 )
 
-STD_KEYS = ["prompt", "response"]
-# STD_KEYS = ["remark", "content"]
+# STD_KEYS = ["prompt", "response"]
+STD_KEYS = ["remark", "content"]
 
 # Output keys for each part (excluding part6_interaction)
 PART_KEYS = [
-    "selected_style",          # 0: style_selector output
-    "part1_config",            # 1: Infographic_Global_Configuration
-    "part2_visual",            # 2: Visual_Style
-    "part3_headline",          # 3: Headline_Art_System
-    "part4_label",             # 4: Content_Label_System
-    "part5_nodes",             # 5: Core_Content_Elements_Nodes
-    "part7_constraints",       # 6: Hard_Constraints (skip part6)
-    "part8_rendering",         # 7: Rendering_Parameters_and_Negatives
-    "generated_prompt",        # 8: Merged output
+    "selected_style",  # 0: style_selector output
+    "part1_config",  # 1: Infographic_Global_Configuration
+    "part2_visual",  # 2: Visual_Style
+    "part3_headline",  # 3: Headline_Art_System
+    "part4_label",  # 4: Content_Label_System
+    "part5_nodes",  # 5: Core_Content_Elements_Nodes
+    "part7_constraints",  # 6: Hard_Constraints (skip part6)
+    "part8_rendering",  # 7: Rendering_Parameters_and_Negatives
+    "generated_prompt",  # 8: Merged output
 ]
 
 
@@ -87,7 +87,7 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             max_workers=max_workers,
             temperature=0.1,
         )
-        
+
         # Create operators (part6_interaction excluded)
         self.style_selector = InfographicStyleSelector(self.llm_serving)
         self.op1 = InfographicPart1ConfigGenerator(self.llm_serving)
@@ -95,8 +95,10 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
         self.op3 = InfographicPart3HeadlineGenerator(self.llm_serving)
         self.op4 = InfographicPart4LabelGenerator(self.llm_serving)
         self.op5 = InfographicPart5NodesGenerator(self.llm_serving)
-        self.op6 = InfographicPart7ConstraintsGenerator(self.llm_serving)  # part7 -> op6
-        self.op7 = InfographicPart8RenderingGenerator(self.llm_serving)   # part8 -> op7
+        self.op6 = InfographicPart7ConstraintsGenerator(
+            self.llm_serving
+        )  # part7 -> op6
+        self.op7 = InfographicPart8RenderingGenerator(self.llm_serving)  # part8 -> op7
         self.merger = InfographicPromptMerger()
 
     def forward(self):
@@ -107,7 +109,7 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             STD_KEYS[1],  # input_content_key
             PART_KEYS[0],  # output_key (selected_style)
         )
-        
+
         # Step 1: Part 1 - Global Configuration (uses style_selector output)
         self.op1.run(
             self.storage.step(),
@@ -116,7 +118,7 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             [PART_KEYS[0]],  # input_previous_outputs_key (includes style_selector)
             PART_KEYS[1],  # output_key
         )
-        
+
         # Step 2: Part 2 - Visual Style (uses style_selector + part1 output)
         self.op2.run(
             self.storage.step(),
@@ -125,7 +127,7 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             [PART_KEYS[0], PART_KEYS[1]],  # style_selector + part1
             PART_KEYS[2],
         )
-        
+
         # Step 3: Part 3 - Headline Art System (uses style_selector + part1-2)
         self.op3.run(
             self.storage.step(),
@@ -134,7 +136,7 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             [PART_KEYS[0], PART_KEYS[1], PART_KEYS[2]],
             PART_KEYS[3],
         )
-        
+
         # Step 4: Part 4 - Content Label System (uses style_selector + part1-3)
         self.op4.run(
             self.storage.step(),
@@ -143,7 +145,7 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             [PART_KEYS[0], PART_KEYS[1], PART_KEYS[2], PART_KEYS[3]],
             PART_KEYS[4],
         )
-        
+
         # Step 5: Part 5 - Core Content Nodes (uses style_selector + part1-4)
         self.op5.run(
             self.storage.step(),
@@ -152,31 +154,54 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             [PART_KEYS[0], PART_KEYS[1], PART_KEYS[2], PART_KEYS[3], PART_KEYS[4]],
             PART_KEYS[5],
         )
-        
+
         # Step 6: Part 7 - Hard Constraints (uses style_selector + part1-5, skip part6)
         self.op6.run(
             self.storage.step(),
             STD_KEYS[0],
             STD_KEYS[1],
-            [PART_KEYS[0], PART_KEYS[1], PART_KEYS[2], PART_KEYS[3], PART_KEYS[4], PART_KEYS[5]],
+            [
+                PART_KEYS[0],
+                PART_KEYS[1],
+                PART_KEYS[2],
+                PART_KEYS[3],
+                PART_KEYS[4],
+                PART_KEYS[5],
+            ],
             PART_KEYS[6],
         )
-        
+
         # Step 7: Part 8 - Rendering Parameters (uses style_selector + part1-5, part7)
         self.op7.run(
             self.storage.step(),
             STD_KEYS[0],
             STD_KEYS[1],
-            [PART_KEYS[0], PART_KEYS[1], PART_KEYS[2], PART_KEYS[3], PART_KEYS[4], PART_KEYS[5], PART_KEYS[6]],
+            [
+                PART_KEYS[0],
+                PART_KEYS[1],
+                PART_KEYS[2],
+                PART_KEYS[3],
+                PART_KEYS[4],
+                PART_KEYS[5],
+                PART_KEYS[6],
+            ],
             PART_KEYS[7],
         )
-        
+
         # Step 8: Merger - merges all parts into final generated_prompt
         self.merger.run(
             self.storage.step(),
             STD_KEYS[0],
             STD_KEYS[1],
-            [PART_KEYS[1], PART_KEYS[2], PART_KEYS[3], PART_KEYS[4], PART_KEYS[5], PART_KEYS[6], PART_KEYS[7]],
+            [
+                PART_KEYS[1],
+                PART_KEYS[2],
+                PART_KEYS[3],
+                PART_KEYS[4],
+                PART_KEYS[5],
+                PART_KEYS[6],
+                PART_KEYS[7],
+            ],
             PART_KEYS[8],
         )
 
@@ -187,22 +212,22 @@ def main():
     s3_sk = os.environ.get("SK", "")
     os.environ["DF_API_KEY"] = "EMPTY"
 
-    # client = get_s3_client(s3_ep, s3_ak, s3_sk)
-    # s3_input_files = list(
-    #     [
-    #         x
-    #         for x, _ in list_s3_objects_detailed(
-    #             client,
-    #             "s3://pedia-doc-ai/wuziming/science-daily/",
-    #         )
-    #     ]
-    # )
+    client = get_s3_client(s3_ep, s3_ak, s3_sk)
+    s3_input_files = list(
+        [
+            x
+            for x, _ in list_s3_objects_detailed(
+                client,
+                "s3://pedia-doc-ai/wuziming/science-daily/",
+            )
+        ]
+    )
 
     pipeline = InfoGraphPipeline(
-        # s3_output_dir="s3://pedia-doc-ai/wuziming/science-daily-flow/v7/",
-        s3_output_dir="s3://pedia-doc-ai/wuziming/iwwc-head-flow/v0/",
-        s3_input_files=["s3://pedia-doc-ai/wuziming/iwwc-head-20000.jsonl"],
-        # s3_input_files=s3_input_files,
+        s3_output_dir="s3://pedia-doc-ai/wuziming/science-daily-flow/v10/",
+        # s3_output_dir="s3://pedia-doc-ai/wuziming/iwwc-head-flow/v0/",
+        # s3_input_files=["s3://pedia-doc-ai/wuziming/iwwc-head-20000.jsonl"],
+        s3_input_files=s3_input_files,
         s3_ep=s3_ep,
         s3_ak=s3_ak,
         s3_sk=s3_sk,

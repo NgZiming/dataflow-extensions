@@ -99,26 +99,26 @@ class InfographicPartBaseGenerator(OperatorABC):
             .replace("{content_description}", content_description)
             .replace("{previous_output}", previous_output)
         )
-        
+
         # Inject style_selector output if available
         if style_selector_output:
             prompt = prompt.replace(
-                "{Visual_Aesthetics}", 
-                style_selector_output.get("Visual_Aesthetics", "")
+                "{Visual_Aesthetics}",
+                style_selector_output.get("Visual_Aesthetics", ""),
             )
             prompt = prompt.replace(
-                "{Medium_and_Material}", 
-                style_selector_output.get("Medium_and_Material", "")
+                "{Medium_and_Material}",
+                style_selector_output.get("Medium_and_Material", ""),
             )
             prompt = prompt.replace(
-                "{Atmosphere_Setting}", 
-                style_selector_output.get("Atmosphere_Setting", "")
+                "{Atmosphere_Setting}",
+                style_selector_output.get("Atmosphere_Setting", ""),
             )
             prompt = prompt.replace(
-                "{Image_Quality}", 
-                style_selector_output.get("Image_Quality", "")
+                "{Image_Quality}",
+                style_selector_output.get("Image_Quality", ""),
             )
-        
+
         return prompt
 
     def run(
@@ -170,23 +170,29 @@ class InfographicPartBaseGenerator(OperatorABC):
             # Get previous output if provided
             previous_output = ""
             style_selector_output = None
-            
+
             if input_previous_outputs_key:
                 prev_data = {}
                 for k in input_previous_outputs_key:
                     prev_data.update(row.get(k, {}))
-                
+
                 # Extract style_selector output if it exists
                 if "selected_style" in prev_data:
                     style_data = prev_data["selected_style"]
                     if isinstance(style_data, dict):
                         style_selector_output = {
-                            "Visual_Aesthetics": style_data.get("Visual_Aesthetics", ""),
-                            "Medium_and_Material": style_data.get("Medium_and_Material", ""),
-                            "Atmosphere_Setting": style_data.get("Atmosphere_Setting", ""),
+                            "Visual_Aesthetics": style_data.get(
+                                "Visual_Aesthetics", ""
+                            ),
+                            "Medium_and_Material": style_data.get(
+                                "Medium_and_Material", ""
+                            ),
+                            "Atmosphere_Setting": style_data.get(
+                                "Atmosphere_Setting", ""
+                            ),
                             "Image_Quality": style_data.get("Image_Quality", ""),
                         }
-                
+
                 previous_output = json.dumps(prev_data, ensure_ascii=False, indent=2)
 
             llm_input = self._format_prompt(
