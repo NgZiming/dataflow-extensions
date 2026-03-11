@@ -20,6 +20,8 @@ class InfographicStyleSelector(OperatorABC):
     
     This operator runs BEFORE Part 1 (Config Generator) and outputs
     style recommendations that will be used by Parts 1-8.
+    
+    Batch processing: All prompts are prepared first, then sent to LLM in one batch.
     """
 
     # Style Reference Data (from style_ref.md)
@@ -227,6 +229,7 @@ You are an expert visual design consultant with creative freedom. Analyze the in
             return (
                 "使用 LLM 根据 topic 和 content_description 智能选择并创建设计风格。\n"
                 "LLM 可以选择现有风格并扩充关键词，或创造全新风格。\n"
+                "采用批量处理模式，所有 prompts 一次性发送以提高效率。\n"
                 "输入参数：\n"
                 "- llm_serving: LLM 服务对象\n"
                 "- input_topic_key: 输入主题字段名\n"
@@ -234,7 +237,7 @@ You are an expert visual design consultant with creative freedom. Analyze the in
                 "- output_key: 输出字段名（默认 'selected_style'）\n"
             )
         else:
-            return "Uses LLM to select and customize style reference with creative keyword expansion."
+            return "Uses LLM to select and customize style reference with creative keyword expansion (batch processing)."
 
     def _clean_json_output(self, text: str) -> str:
         """Clean LLM output, remove Markdown code block markers"""
@@ -244,60 +247,6 @@ You are an expert visual design consultant with creative freedom. Analyze the in
         cleaned = re.sub(r"\n?```$", "", cleaned, flags=re.IGNORECASE)
         cleaned = cleaned.strip()
         return cleaned
-
-    def _classify_with_llm(self, topic: str, content_description: str) -> dict:
-        """Use LLM to classify and customize style with creative expansion"""
-        style_categories = "\n".join(self.STYLE_CATEGORIES)
-        
-        prompt = self.PROMPT_TEMPLATE.format(
-            style_categories=style_categories,
-            topic=topic,
-            content_description=content_description
-        )
-        
-        try:
-            response = self.llm_serving.generate_from_input(
-                user_inputs=[prompt],
-                system_prompt="Output pure JSON only. Do not include any text outside the JSON. Be creative and expand keywords.",
-                json_schema=None,
-            )
-            
-            if not response or len(response) == 0:
-                return self._get_default_result()
-            
-            cleaned = self._clean_json_output(response[0])
-            
-            try:
-                result = json.loads(cleaned)
-                
-                # Validate required fields
-                required_fields = ["style_name", "Visual_Aesthetics", "Medium_and_Material", "Atmosphere_Setting", "Image_Quality"]
-                for field in required_fields:
-                    if field not in result:
-                        self.logger.warning(f"Missing field: {field}")
-                        return self._get_default_result()
-                
-                # Ensure base_style exists
-                if "base_style" not in result:
-                    result["base_style"] = "custom"
-                
-                # Ensure confidence exists
-                if "confidence" not in result:
-                    result["confidence"] = 0.7
-                
-                # Ensure reasoning exists
-                if "reasoning" not in result:
-                    result["reasoning"] = "LLM 生成的自定义风格"
-                
-                return result
-                
-            except json.JSONDecodeError as e:
-                self.logger.warning(f"JSON decode error: {e}, raw output: {cleaned[:300]}")
-                return self._get_default_result()
-                
-        except Exception as e:
-            self.logger.error(f"LLM classification error: {e}")
-            return self._get_default_result()
 
     def _get_default_result(self) -> dict:
         """Return default style result when LLM fails"""
@@ -312,6 +261,36 @@ You are an expert visual design consultant with creative freedom. Analyze the in
             "Image_Quality": self.STYLE_REFERENCES["设计/艺术"]["Image_Quality"],
         }
 
+    def _parse_llm_result(self, cleaned: str, row_idx: int) -> dict:
+        """Parse LLM output and validate result"""
+        try:
+            result = json.loads(cleaned)
+            
+            # Validate required fields
+            required_fields = ["style_name", "Visual_Aesthetics", "Medium_and_Material", "Atmosphere_Setting", "Image_Quality"]
+            for field in required_fields:
+                if field not in result:
+                    self.logger.warning(f"Row {row_idx}: Missing field: {field}")
+                    return self._get_default_result()
+            
+            # Ensure base_style exists
+            if "base_style" not in result:
+                result["base_style"] = "custom"
+            
+            # Ensure confidence exists
+            if "confidence" not in result:
+                result["confidence"] = 0.7
+            
+            # Ensure reasoning exists
+            if "reasoning" not in result:
+                result["reasoning"] = "LLM 生成的自定义风格"
+            
+            return result
+            
+        except json.JSONDecodeError as e:
+            self.logger.warning(f"Row {row_idx}: JSON decode error: {e}, raw output: {cleaned[:300]}")
+            return self._get_default_result()
+
     def run(
         self,
         storage: DataFlowStorage,
@@ -320,7 +299,9 @@ You are an expert visual design consultant with creative freedom. Analyze the in
         output_key: str = "selected_style",
     ):
         """
-        Select and customize style reference for each row using LLM
+        Select and customize style reference for each row using LLM (BATCH PROCESSING)
+        
+        All prompts are prepared first, then sent to LLM in one batch for efficiency.
         
         Args:
             storage: DataFlowStorage instance
@@ -338,8 +319,9 @@ You are an expert visual design consultant with creative freedom. Analyze the in
         dataframe: pd.DataFrame = storage.read("dataframe")
         self.logger.info(f"Loaded dataframe with {len(dataframe)} rows")
 
-        # Select and customize styles for each row using LLM
-        results = []
+        # Step 1: Prepare all prompts first
+        llm_inputs = []
+        input_indices = []
         
         for index, row in dataframe.iterrows():
             # Get topic
@@ -354,17 +336,57 @@ You are an expert visual design consultant with creative freedom. Analyze the in
             if not isinstance(content_description, str):
                 content_description = str(content_description)
             
-            # Classify and customize style using LLM
-            llm_result = self._classify_with_llm(topic, content_description)
-            
-            results.append(llm_result)
-            
-            self.logger.debug(
-                f"Row {index}: Style='{llm_result['style_name']}' "
-                f"(base='{llm_result.get('base_style', 'custom')}', confidence: {llm_result.get('confidence', 0):.2f})"
+            # Format prompt
+            style_categories = "\n".join(self.STYLE_CATEGORIES)
+            prompt = self.PROMPT_TEMPLATE.format(
+                style_categories=style_categories,
+                topic=topic,
+                content_description=content_description
             )
+            
+            llm_inputs.append(prompt)
+            input_indices.append(index)
 
-        # Update dataframe
+        self.logger.info(f"Prepared {len(llm_inputs)} prompts for batch processing")
+
+        # Step 2: Send ALL prompts to LLM in one batch
+        try:
+            self.logger.info("Sending batch request to LLM...")
+            generated_outputs = self.llm_serving.generate_from_input(
+                user_inputs=llm_inputs,
+                system_prompt="Output pure JSON only. Do not include any text outside the JSON. Be creative and expand keywords.",
+                json_schema=None,
+            )
+            self.logger.info(f"Batch LLM response received: {len(generated_outputs)} outputs")
+        except Exception as e:
+            self.logger.error(f"Batch LLM call failed: {e}")
+            # Fallback: all rows get default result
+            generated_outputs = [""] * len(llm_inputs)
+
+        # Step 3: Parse all results
+        results = []
+        for i, output in enumerate(generated_outputs):
+            original_idx = input_indices[i]
+            
+            if not output or not isinstance(output, str):
+                output = ""
+            
+            cleaned = self._clean_json_output(output)
+            
+            if not cleaned:
+                # Empty output, use default
+                results.append(self._get_default_result())
+                self.logger.debug(f"Row {original_idx}: Empty LLM output, using default style")
+            else:
+                result = self._parse_llm_result(cleaned, original_idx)
+                results.append(result)
+                
+                self.logger.debug(
+                    f"Row {original_idx}: Style='{result['style_name']}' "
+                    f"(base='{result.get('base_style', 'custom')}', confidence: {result.get('confidence', 0):.2f})"
+                )
+
+        # Step 4: Update dataframe
         if len(results) == 0:
             self.logger.error("No valid style selections generated")
             dataframe = dataframe.head(0)
