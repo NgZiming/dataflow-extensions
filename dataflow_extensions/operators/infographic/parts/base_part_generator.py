@@ -104,19 +104,30 @@ class InfographicPartBaseGenerator(OperatorABC):
         if style_selector_output:
             prompt = prompt.replace(
                 "{Visual_Aesthetics}",
-                style_selector_output.get("Visual_Aesthetics", ""),
+                json.dumps(
+                    style_selector_output.get("Visual_Aesthetics", []),
+                    ensure_ascii=False,
+                ),
             )
             prompt = prompt.replace(
                 "{Medium_and_Material}",
-                style_selector_output.get("Medium_and_Material", ""),
+                json.dumps(
+                    style_selector_output.get("Medium_and_Material", []),
+                    ensure_ascii=False,
+                ),
             )
             prompt = prompt.replace(
                 "{Atmosphere_Setting}",
-                style_selector_output.get("Atmosphere_Setting", ""),
+                json.dumps(
+                    style_selector_output.get("Atmosphere_Setting", []),
+                    ensure_ascii=False,
+                ),
             )
             prompt = prompt.replace(
                 "{Image_Quality}",
-                style_selector_output.get("Image_Quality", ""),
+                json.dumps(
+                    style_selector_output.get("Image_Quality", []), ensure_ascii=False
+                ),
             )
 
         return prompt
