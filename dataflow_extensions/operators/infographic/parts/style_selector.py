@@ -248,25 +248,6 @@ You are an expert visual design consultant with creative freedom. Analyze the in
         cleaned = cleaned.strip()
         return cleaned
 
-    def _get_default_result(self) -> dict:
-        """Return default style result when LLM fails"""
-        return {
-            "base_style": "设计/艺术",
-            "style_name": "设计/艺术",
-            "confidence": 0.3,
-            "reasoning": "LLM 调用失败，使用默认风格",
-            "Visual_Aesthetics": self.STYLE_REFERENCES["设计/艺术"][
-                "Visual_Aesthetics"
-            ],
-            "Medium_and_Material": self.STYLE_REFERENCES["设计/艺术"][
-                "Medium_and_Material"
-            ],
-            "Atmosphere_Setting": self.STYLE_REFERENCES["设计/艺术"][
-                "Atmosphere_Setting"
-            ],
-            "Image_Quality": self.STYLE_REFERENCES["设计/艺术"]["Image_Quality"],
-        }
-
     def _parse_llm_result(self, cleaned: str, row_idx: int) -> dict:
         """Parse LLM output and validate result"""
         try:
@@ -283,7 +264,7 @@ You are an expert visual design consultant with creative freedom. Analyze the in
             for field in required_fields:
                 if field not in result:
                     self.logger.warning(f"Row {row_idx}: Missing field: {field}")
-                    return self._get_default_result()
+                    return {}
 
             # Ensure base_style exists
             if "base_style" not in result:
@@ -303,7 +284,7 @@ You are an expert visual design consultant with creative freedom. Analyze the in
             self.logger.warning(
                 f"Row {row_idx}: JSON decode error: {e}, raw output: {cleaned[:300]}"
             )
-            return self._get_default_result()
+            return {}
 
     def run(
         self,
@@ -390,19 +371,19 @@ You are an expert visual design consultant with creative freedom. Analyze the in
             cleaned = self._clean_json_output(output)
 
             if not cleaned:
-                # Empty output, use default
-                results.append(self._get_default_result())
-                self.logger.debug(
-                    f"Row {original_idx}: Empty LLM output, using default style"
-                )
+                self.logger.debug(f"Row {original_idx}: Empty LLM output, dropped")
             else:
                 result = self._parse_llm_result(cleaned, original_idx)
-                results.append(result)
-
-                self.logger.debug(
-                    f"Row {original_idx}: Style='{result['style_name']}' "
-                    f"(base='{result.get('base_style', 'custom')}', confidence: {result.get('confidence', 0):.2f})"
-                )
+                if len(result) > 0:
+                    results.append(result)
+                    self.logger.debug(
+                        f"Row {original_idx}: Style='{result['style_name']}' "
+                        f"(base='{result.get('base_style', 'custom')}', confidence: {result.get('confidence', 0):.2f})"
+                    )
+                else:
+                    self.logger.debug(
+                        f"Row {original_idx}: Invalid LLM output, dropped"
+                    )
 
         # Step 4: Update dataframe
         if len(results) == 0:
