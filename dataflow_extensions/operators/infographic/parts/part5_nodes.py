@@ -49,7 +49,7 @@ class InfographicPart5NodesGenerator(InfographicPartBaseGenerator):
 {
   "Core_Content_Elements_Nodes": [
     {
-      "Node_ID": "<唯一 ID>",
+      "Node_ID": "<唯一 ID：见下方命名规则>",
       "Visual_Anchor_Description": "<AI 图像生成指令：描述视觉元素如图标、图形、场景>",
       "Text_Label_Content": {
         "Headline": "<节点标题文字，直接显示在图中>",
@@ -58,11 +58,39 @@ class InfographicPart5NodesGenerator(InfographicPartBaseGenerator):
           "Emphasis_Word": "<需要强调的词语>",
           "Color_Value": "<颜色描述>"
         }
-      },
+      }
     }
   ]
 }
 ```
+
+**⚠️ Node_ID 命名规则:**
+
+Node_ID 应尽可能从内容文本中提取有意义的语义关键词，遵循以下规则：
+
+| 内容类型 | ID 格式 | 示例 | 说明 |
+|---------|--------|------|------|
+| **步骤/流程型内容** | `STEP_N` 或 `STEP_关键词` | `STEP_1` / `STEP_2` / `STEP_准备` / `STEP_出发` | 当内容是明确的步骤顺序（如"第 1 步"、"第 2 步"或"准备阶段"、"出发阶段"）时使用 |
+| **连接图/关系图** | `NODE_N` 或 `从_到` | `NODE_1` / `NODE_2` / `起点_终点` | 当内容是节点连接关系时使用 |
+| **分类/类别型内容** | 提取类别关键词 | `证件资金` / `衣物穿搭` / `洗漱护肤` / `电子杂物` | 当内容是明确分类时，从分类名称提取关键词（去掉空格和特殊符号） |
+| **并列要点型** | 提取核心关键词 | `核心技能` / `必备工具` / `注意事项` / `常见问题` | 当内容是并列要点时，从每个要点的标题提取核心词 |
+
+**决策流程:**
+1. 首先判断内容类型：是步骤流程？分类？还是并列要点？
+2. **步骤流程** → 用 `STEP_N`（纯序号）或 `STEP_关键词`（如内容中有阶段名称）
+3. **分类/并列要点** → **从内容文本中提取语义关键词**作为 ID，不要用纯序号
+4. ID 应简洁（2-8 个中文字符或 4-15 个英文字符）
+5. ID 应唯一且能反映节点内容
+
+**示例:**
+- 内容："证件与资金"、"衣物与穿搭"、"洗漱与护肤"、"电子与杂物"
+  → ID: `证件资金` / `衣物穿搭` / `洗漱护肤` / `电子杂物`
+  
+- 内容："第 1 步：准备材料"、"第 2 步：开始制作"、"第 3 步：完成收尾"
+  → ID: `STEP_1` / `STEP_2` / `STEP_3` 或 `STEP_准备` / `STEP_制作` / `STEP_收尾`
+  
+- 内容："核心技能"、"必备工具"、"注意事项"
+  → ID: `核心技能` / `必备工具` / `注意事项`
 
 **⚠️ 节点数量动态决策规则（基于 style_selector 关键词）:**
 
@@ -97,6 +125,7 @@ class InfographicPart5NodesGenerator(InfographicPartBaseGenerator):
 5. Visual_Anchor_Description 必须包含可被 SD/MJ 理解的视觉描述
 6. 颜色必须与 Content_Label_System.General_Color 匹配
 7. 节点风格必须与 Part 1-4 保持一致
+8. Node_ID 应尽可能从内容文本中提取语义关键词：分类/并列内容用有意义的关键词（如`证件资金`），仅步骤/流程内容才用 `STEP_N` 序号格式
 
 **⚠️ 回避元素:**
 - 不要在 Headline/Description 中写入任何图像生成指令
@@ -109,7 +138,7 @@ class InfographicPart5NodesGenerator(InfographicPartBaseGenerator):
 
 | 字段 | 参考值 |
 |-------|--------|
-| **Node_ID** | `CATEGORY_DOCS: 证件与资金` / `CATEGORY_CLOTHING: 衣物与穿搭` / `CATEGORY_CARE: 洗漱与护肤` / `CATEGORY_TECH: 电子与杂物` / `STEP_1` / `STEP_2` / `NODE_1` / `MAIN_VISUAL` / `ZONE_VISION` |
+| **Node_ID** | 分类/并列型：`证件资金` / `衣物穿搭` / `洗漱护肤` / `电子杂物` / `核心技能` / `必备工具`（**从内容提取语义**） \| 步骤型：`STEP_1` / `STEP_2` / `STEP_3` 或 `STEP_准备` / `STEP_制作` / `STEP_收尾` \| 区域型：`MAIN_VISUAL` / `FOOTER_ZONE` |
 | **Visual_Anchor_Description** | 根据内容描述和 Part 1-4 输出，如："左上角的首个模块，带有护照或银行卡的微型线框图标" / "中央圆形 AI 芯片图标，3D 渲染带金属质感，位于中心顶部" |
 | **Text_Label_Content.Headline** | 直接显示在图中的节点标题（最多 10 字，**无生成指令**），如："核心证件与资金"，"衣物与配饰" |
 | **Text_Label_Content.Description** | 直接显示在图中的描述（**无生成指令**），如："□ 身份证/护照及复印件\\n□ 信用卡与少量现金" |
