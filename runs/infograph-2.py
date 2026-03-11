@@ -69,7 +69,10 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             model_name="/data/share/models/Qwen3.5-122B-A10B/",
             max_workers=max_workers,
             temperature=0.1,
-            read_timeout=300,
+            max_completion_tokens=4096,
+            chat_template_kwargs={
+                "enable_thinking": False,
+            },
         )
 
         # Create operators (4 combined parts)
@@ -145,8 +148,8 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
 
 def main():
     s3_ep = "http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/"
-    s3_ak = ""
-    s3_sk = ""
+    s3_ak = "81E020BE381B41CEBE7C1034F6AE451A"
+    s3_sk = "68440A553C9D4DB2AC751852B76E1E51"
     os.environ["DF_API_KEY"] = "EMPTY"
 
     pipeline = InfoGraphPipeline(
@@ -155,7 +158,7 @@ def main():
         s3_ep=s3_ep,
         s3_ak=s3_ak,
         s3_sk=s3_sk,
-        max_workers=130,
+        max_workers=100,
     )
     pipeline.compile()
     pipeline.forward(batch_size=10_000)
