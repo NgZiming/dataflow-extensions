@@ -4,75 +4,111 @@
 
 ## 算子列表
 
-### InfographicPromptGenerator
+### InfographicStyleSelector
 
-**功能**: 根据主题和内容描述生成结构化的信息图设计提示（generated_prompt）
+**功能**: 根据主题和内容描述选择合适的风格类别，并创意性扩展风格关键词
+
+**输出字段**: `selected_style`
 
 **特点**:
-- 使用包含完整参考值的模版（基于 flowus_json 真实数据分析）
-- 输出符合 flowus_json 标准格式的 JSON 对象
-- 包含 8 个主要模块：信息图全局配置、视觉风格系统、标题艺术系统、内容标签系统、核心内容要素、交互与功能扩展、硬性指令约束、渲染参数与负向
+- 分析主题和内容，选择合适的风格类别
+- 创意性扩展或自定义风格关键词
+- 为后续 Part 提供风格参考
 
-**参数**:
-| 参数名 | 类型 | 默认值 | 说明 |
-|--------|------|--------|------|
-| `llm_serving` | `LLMServingABC` | 必需 | LLM 服务对象 |
-| `aspect_ratio` | `str` | `"3:4"` | 画布比例（可选：3:4, 16:9, 9:16, 1:1, 3:2） |
-| `language` | `str` | `"简体中文"` | 语言规范（可选：简体中文、英语、双语） |
-| `style_preference` | `str` | `""` | 风格偏好（可选），如 "科技/数据风格"、"少女风" |
+---
 
-**运行参数**:
-| 参数名 | 类型 | 默认值 | 说明 |
-|--------|------|--------|------|
-| `input_key` | `str` | `"topic"` | 输入主题字段名 |
-| `output_key` | `str` | `"generated_prompt"` | 输出生成 prompt 字段名 |
+### InfographicPart12ConfigStyleGenerator (Part 1+2)
 
-**输入字段**:
-- `topic`: 信息图的主题（必需）
-- `content_description`: 内容描述（可选）
+**功能**: 生成全局配置和视觉风格系统
 
-**输出字段**:
-- `generated_prompt`: 生成的结构化 JSON 对象
+**输出字段**: `part12_config_style`
 
-**使用示例**:
+**包含内容**:
+- `Infographic_Global_Configuration`: 主题、画布、布局、视觉逻辑
+- `Visual_Style`: 材质、背景、装饰元素、氛围
 
-```python
-from dataflow-extensions.dataflow_extensions.operators.infographic import InfographicPromptGenerator
-from dataflow.core import LLMServingABC
+**特点**:
+- 合并原 Part 1 和 Part 2，减少 API 调用
+- 协同设计布局和视觉风格
 
-# 创建算子实例
-generator = InfographicPromptGenerator(
-    llm_serving=your_llm_serving,
-    aspect_ratio="3:4",
-    language="简体中文",
-    style_preference="科技/数据风格"
-)
+---
 
-# 在 pipeline 中使用
-# generator.run(storage, input_key="topic", output_key="generated_prompt")
+### InfographicPart34TextSystemGenerator (Part 3+4)
+
+**功能**: 生成文字系统（标题 + 标签）
+
+**输出字段**: `part34_text_system`
+
+**包含内容**:
+- `Headline_Art_System`: 标题文案、艺术样式、字体、装饰
+- `Content_Label_System`: 正文字体、颜色、背景框、强调逻辑
+
+**特点**:
+- 合并原 Part 3 和 Part 4，减少 API 调用
+- 标题和标签字体协同设计
+
+---
+
+### InfographicPart5NodesGenerator (Part 5)
+
+**功能**: 生成核心内容节点（动态数量）
+
+**输出字段**: `part5_nodes`
+
+**包含内容**:
+- `Core_Content_Elements_Nodes`: 4-8 个节点数组
+
+**特点**:
+- 保持独立，因为内容生成最关键
+- **动态节点数量**: 根据 `style_selector` 的风格关键词自动决定节点数量
+  - 极简风格: 3-5 个节点
+  - 教育/知识风格: 4-6 个节点
+  - 生活/温暖风格: 4-6 个节点
+  - 科技/数据风格: 5-7 个节点
+  - 极繁/装饰风格: 6-8 个节点
+  - 内容驱动: 跟随内容描述中的数量
+
+---
+
+### InfographicPart78FinalConstraintsGenerator (Part 7+8)
+
+**功能**: 生成硬约束和渲染参数
+
+**输出字段**: `part78_final_constraints`
+
+**包含内容**:
+- `Hard_Constraints`: Must_Achieve / Avoid 列表
+- `Rendering_Parameters_and_Negatives`: 质量关键词、负向提示词
+
+**特点**:
+- 合并原 Part 7 和 Part 8，减少 API 调用
+- 约束和渲染参数协同设计
+
+---
+
+### InfographicPromptMerger
+
+**功能**: 合并 4 个部分为完整 JSON
+
+**输出字段**: `generated_prompt`
+
+## Pipeline 流程
+
+```
+style_selector → selected_style
+     ↓
+part12_config_style (Part 1+2)
+     ↓
+part34_text_system (Part 3+4)
+     ↓
+part5_nodes (Part 5)
+     ↓
+part78_final_constraints (Part 7+8)
+     ↓
+merger → generated_prompt
 ```
 
-**输出示例**:
-
-```json
-{
-  "信息图全局配置": {
-    "核心主题": "人工智能在医疗诊断中的应用",
-    "画布比例": "16:9",
-    "语言规范": "简体中文",
-    "视觉美学": "3D 等距 / 数据可视化 / 科技感",
-    "布局架构": "等轴测爆炸图布局 (Isometric Exploded View)",
-    "视觉逻辑": "从中央的 AI 核心向外辐射，展示各个医疗诊断场景"
-  },
-  "视觉风格系统 (Visual_Style)": {
-    "媒介材质": "3D Blender Render / 磨砂玻璃 / 金属质感",
-    "背景/构图": "深蓝色渐变背景，科技感十足，主体元素悬浮在空间中",
-    "装饰元素": "浮动的数据节点、半透明进度条、发光的医疗图标",
-    "氛围设定": "专业 / 未来感 / 分析 / 精英美学"
-  },
-  ...
-}
-```
+**总共 5 步，4 次 LLM 调用**（相比之前的 8 步，7 次调用）
 
 ## 风格参考
 
@@ -91,7 +127,73 @@ generator = InfographicPromptGenerator(
 | 心理/情感 | 情感主义 / 氛围感 | Emotional, Atmospheric Typography |
 | 建筑/空间 | 线框图 / 结构逻辑 | Wireframe, Architectural Anatomy |
 
+## 使用示例
+
+```python
+from dataflow_extensions.operators.infographic.parts import (
+    InfographicStyleSelector,
+    InfographicPart12ConfigStyleGenerator,
+    InfographicPart34TextSystemGenerator,
+    InfographicPart5NodesGenerator,
+    InfographicPart78FinalConstraintsGenerator,
+    InfographicPromptMerger,
+)
+
+# 创建算子实例
+style_selector = InfographicStyleSelector(llm_serving=llm)
+part12 = InfographicPart12ConfigStyleGenerator(llm_serving=llm)
+part34 = InfographicPart34TextSystemGenerator(llm_serving=llm)
+part5 = InfographicPart5NodesGenerator(llm_serving=llm)
+part78 = InfographicPart78FinalConstraintsGenerator(llm_serving=llm)
+merger = InfographicPromptMerger()
+
+# 在 pipeline 中顺序执行
+style_selector.run(storage, input_topic_key="topic", input_content_key="content", output_key="selected_style")
+part12.run(storage, input_topic_key="topic", input_content_key="content", input_previous_outputs_key=["selected_style"], output_key="part12_config_style")
+part34.run(storage, input_topic_key="topic", input_content_key="content", input_previous_outputs_key=["selected_style", "part12_config_style"], output_key="part34_text_system")
+part5.run(storage, input_topic_key="topic", input_content_key="content", input_previous_outputs_key=["selected_style", "part12_config_style", "part34_text_system"], output_key="part5_nodes")
+part78.run(storage, input_topic_key="topic", input_content_key="content", input_previous_outputs_key=["selected_style", "part12_config_style", "part34_text_system", "part5_nodes"], output_key="part78_final_constraints")
+merger.run(storage, input_previous_outputs_key=["part12_config_style", "part34_text_system", "part5_nodes", "part78_final_constraints"], output_key="generated_prompt")
+```
+
+## 输出示例
+
+```json
+{
+  "Infographic_Global_Configuration": {
+    "Core_Theme": "人工智能在医疗诊断中的应用",
+    "Canvas_Ratio": "16:9",
+    "Language_Standards": "Simplified Chinese",
+    "Visual_Aesthetics": "3D 等距 / 数据可视化 / 科技感",
+    "Layout_Architecture": "Isometric Exploded View",
+    "Visual_Logic": "从中央的 AI 核心向外辐射"
+  },
+  "Visual_Style": {
+    "Medium_and_Material": "3D Blender Render / 磨砂玻璃 / 金属质感",
+    "Background_Composition": "深蓝色渐变背景，科技感十足",
+    "Decorative_Elements": "浮动的数据节点、半透明进度条、发光的医疗图标",
+    "Atmosphere_Setting": "专业 / 未来感 / 分析 / 精英美学"
+  },
+  "Headline_Art_System": {
+    "Headline_Text_Content": "AI 医疗诊断",
+    "Art_Style": "科技感 3D 字体",
+    "Headline_Font": "思源黑体 Bold，带霓虹光效",
+    "Headline_Decoration": "标题下方有一条蓝色渐变线条",
+    "Headline_Font_Size": "Level 1"
+  },
+  "Content_Label_System": {
+    "General_Font": "思源黑体 Regular",
+    "Base_Font_Size": "Level 3",
+    "General_Color": "科技蓝，强调色用橙色",
+    "Label_Background_Frame": "半透明玻璃面板",
+    "Local_Emphasis_Logic": "关键数据用橙色高亮"
+  },
+  ...
+}
+```
+
 ## 相关文件
 
-- `infographic_prompt_generator.py` - 算子实现
+- `parts/` - 各个 Part 算子实现
+- `parts/README.md` - Part 算子详细文档
 - `../../../generated_prompt_complete.md` - 完整的 prompt 模版文档
