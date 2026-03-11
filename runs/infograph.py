@@ -70,7 +70,7 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
 
         # Create LLM serving instance
         self.llm_serving = APILLMServing_request(
-            api_url="http://app-88a9254ffb6c40a7a4b74b36abc25fea.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions",
+            api_url="http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions",
             model_name="/data/share/models/Qwen3.5-122B-A10B/",
             max_workers=max_workers,
             temperature=0.1,

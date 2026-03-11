@@ -37,6 +37,7 @@ class InfographicPromptMerger(OperatorABC):
         storage: DataFlowStorage,
         input_topic_key: str,
         input_content_key: str,
+        input_style_key: str,
         input_previous_outputs_key: list[str],
         output_key: str = "generated_prompt",
     ):
@@ -88,6 +89,7 @@ class InfographicPromptMerger(OperatorABC):
                         "id": row.get("id", None),
                         "topic": topic,
                         "content": row.get(input_content_key, ""),
+                        "style": row.get(input_style_key, {}),
                         self.output_key: merged,
                     }
                 )
