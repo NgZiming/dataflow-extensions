@@ -342,7 +342,11 @@ class FlowUsPromptGenerator(OperatorABC):
         self.logger.info("Sending batch request to LLM...")
         generated_outputs = self.llm_serving.generate_from_input(
             user_inputs=system_prompts,
-            system_prompt="请输出生成的 JSON 内容。",
+            system_prompt=(
+                "你是一位专业信息图视觉设计专家。"
+                if language == "zh"
+                else "You are an expert in professional infographic visual design."
+            ),
         )
         self.logger.info(
             f"Batch LLM response received: {len(generated_outputs)} outputs"
