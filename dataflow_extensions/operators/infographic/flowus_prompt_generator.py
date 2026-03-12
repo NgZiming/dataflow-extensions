@@ -4,12 +4,13 @@
 
 Workflow:
 1. 初始化时加载 flowus_json_dir 目录下的所有 JSON 文件（可选）
-2. 对每一行数据：
+2. 初始化时加载 aspect_ratios_file 配置（可选）
+3. 对每一行数据：
    - 从缓存的模板中随机选择一个 JSON 作为模板
    - 从行的 input_topic_key 字段获取主题
    - 准备 LLM prompt
-3. 批量调用 LLM 生成所有 prompt
-4. 将生成的 prompt 写入 storage
+4. 批量调用 LLM 生成所有 prompt
+5. 将生成的 prompt 写入 storage
 
 Usage:
 ```python
@@ -17,8 +18,13 @@ from dataflow_extensions.operators.infographic.flowus_prompt_generator import (
     FlowUsPromptGenerator
 )
 
-# 创建算子实例（可选设置 seed 和模板目录）
-generator = FlowUsPromptGenerator(llm_serving=llm, seed=42, flowus_json_dir="./data/flowus_json")
+# 创建算子实例（可选设置 seed、模板目录和宽高比配置）
+generator = FlowUsPromptGenerator(
+    llm_serving=llm,
+    seed=42,
+    flowus_json_dir="./data/flowus_json",
+    aspect_ratios_file="metadata/aspect_ratios.json"
+)
 
 # 在 pipeline 中执行
 generator.run(
@@ -55,7 +61,7 @@ class FlowUsPromptGenerator(OperatorABC):
     - 保持模板 JSON 结构
     - 支持中英文生成
     - 批量处理模式（一次性发送所有请求）
-    - 模板在初始化时加载，避免重复 IO
+    - 模板和宽高比配置在初始化时加载，避免重复 IO
     """
     
     # 默认路径配置
@@ -79,7 +85,8 @@ class FlowUsPromptGenerator(OperatorABC):
         self,
         llm_serving: LLMServingABC,
         seed: Optional[int] = None,
-        flowus_json_dir: Optional[str] = None
+        flowus_json_dir: Optional[str] = None,
+        aspect_ratios_file: Optional[str] = None
     ):
         """
         初始化生成器
@@ -88,15 +95,26 @@ class FlowUsPromptGenerator(OperatorABC):
             llm_serving: LLM 服务对象
             seed: 随机种子（可选，设置后每次 run 结果可复现）
             flowus_json_dir: FlowUs JSON 模板目录路径（可选，初始化时加载模板）
+            aspect_ratios_file: 宽高比配置文件路径（可选，初始化时加载配置）
         """
         self.llm_serving = llm_serving
         self.logger = get_logger()
         self.seed = seed
-        self._templates: List[Dict[str, Any]] = []
         
-        # 如果初始化时提供了目录，立即加载模板
+        # 缓存模板
+        self._templates: List[Dict[str, Any]] = []
         if flowus_json_dir:
             self._templates = self._load_templates(flowus_json_dir)
+        
+        # 缓存宽高比配置
+        self._ratio_values: List[str] = []
+        self._ratio_weights: List[float] = []
+        if aspect_ratios_file:
+            self._ratio_values, self._ratio_weights = self._load_aspect_ratios(aspect_ratios_file)
+        else:
+            # 使用默认值
+            self._ratio_values = ["1:1", "16:9", "9:16", "4:3", "3:4"]
+            self._ratio_weights = [1.0, 1.0, 1.0, 1.0, 1.0]
     
     @staticmethod
     def get_desc(lang: str = "zh") -> str:
@@ -105,14 +123,13 @@ class FlowUsPromptGenerator(OperatorABC):
             return (
                 "从 FlowUs JSON 模板目录生成 prompt，随机选择模板并使用行的 topic 字段。\n"
                 "采用批量处理模式，一次性发送所有请求以提高效率。\n"
-                "模板在初始化时加载，避免重复 IO。\n"
+                "模板和宽高比配置在初始化时加载，避免重复 IO。\n"
                 "输入参数：\n"
                 "- llm_serving: LLM 服务对象\n"
                 "- seed: 随机种子（可选，设置后结果可复现）\n"
                 "- flowus_json_dir: FlowUs JSON 模板目录路径（可选，初始化时加载）\n"
-                "- flowus_json_dir_run: run 时指定的模板目录（可选）\n"
+                "- aspect_ratios_file: 宽高比配置文件路径（可选，初始化时加载）\n"
                 "- input_topic_key: 主题字段名\n"
-                "- aspect_ratios_file: 宽高比配置文件路径\n"
                 "- output_key: 输出字段名\n"
                 "- language: 生成语言（zh/en）\n"
             )
@@ -265,6 +282,19 @@ class FlowUsPromptGenerator(OperatorABC):
         self._templates = self._load_templates(flowus_json_dir)
         return len(self._templates)
     
+    def reload_aspect_ratios(self, aspect_ratios_file: str) -> int:
+        """
+        重新加载宽高比配置
+        
+        Args:
+            aspect_ratios_file: 宽高比配置文件路径
+            
+        Returns:
+            加载的宽高比数量
+        """
+        self._ratio_values, self._ratio_weights = self._load_aspect_ratios(aspect_ratios_file)
+        return len(self._ratio_values)
+    
     def run(
         self,
         storage: DataFlowStorage,
@@ -290,7 +320,7 @@ class FlowUsPromptGenerator(OperatorABC):
             language: 生成语言（zh/en）
             count: 生成数量（None 表示处理所有行）
             seed: 随机种子（可选，覆盖初始化时的 seed）
-            aspect_ratios_file: 宽高比配置文件路径（可选）
+            aspect_ratios_file: 宽高比配置文件路径（可选，覆盖初始化时的设置）
             
         Returns:
             输出字段名
@@ -316,10 +346,17 @@ class FlowUsPromptGenerator(OperatorABC):
         else:
             raise ValueError("flowus_json_dir must be provided either in __init__ or run()")
         
-        # 加载宽高比配置（可选）
-        if aspect_ratios_file is None:
-            aspect_ratios_file = self.DEFAULT_ASPECT_RATIOS_FILE
-        ratio_values, ratio_weights = self._load_aspect_ratios(aspect_ratios_file)
+        # 确定宽高比配置：优先使用 run 时传入的，否则使用初始化时的
+        if aspect_ratios_file is not None:
+            # run 时传入的配置，加载
+            ratio_values, ratio_weights = self._load_aspect_ratios(aspect_ratios_file)
+        elif self._ratio_values:
+            # 使用初始化时加载的缓存
+            ratio_values, ratio_weights = self._ratio_values, self._ratio_weights
+        else:
+            # 使用默认值
+            ratio_values = ["1:1", "16:9", "9:16", "4:3", "3:4"]
+            ratio_weights = [1.0, 1.0, 1.0, 1.0, 1.0]
         
         # 读取数据
         dataframe: pd.DataFrame = storage.read("dataframe")
@@ -367,7 +404,7 @@ class FlowUsPromptGenerator(OperatorABC):
                 # 提取原始 prompt（如果有）
                 original_prompt = self._extract_prompt_field(template)
                 
-                # 构建系统 prompt（可以加入 aspect_ratio 信息）
+                # 构建系统 prompt
                 system_prompt = self._build_system_prompt(language, topic, template)
                 
                 # 准备 user input
@@ -395,7 +432,6 @@ class FlowUsPromptGenerator(OperatorABC):
         # Step 2: 批量发送 LLM 请求
         self.logger.info("Sending batch request to LLM...")
         try:
-            # 注意：generate_from_input 内部会处理 batch
             generated_outputs = self.llm_serving.generate_from_input(
                 user_inputs=llm_inputs,
                 system_prompt=system_prompts[0] if system_prompts else "",
@@ -404,7 +440,6 @@ class FlowUsPromptGenerator(OperatorABC):
             self.logger.info(f"Batch LLM response received: {len(generated_outputs)} outputs")
         except Exception as e:
             self.logger.error(f"Batch LLM call failed: {e}")
-            # 失败时返回空结果
             generated_outputs = [None] * len(llm_inputs)
         
         # Step 3: 解析结果
@@ -456,7 +491,8 @@ class FlowUsPromptGenerator(OperatorABC):
         
         self.logger.info(
             f"Saved {len(dataframe)} rows to {output_file} "
-            f"(templates={len(templates)}, seed={current_seed}, success={success_count}, failed={failed_count})"
+            f"(templates={len(templates)}, ratios={len(ratio_values)}, "
+            f"seed={current_seed}, success={success_count}, failed={failed_count})"
         )
         
         return output_key
