@@ -16,8 +16,8 @@ from dataflow_extensions.operators.infographic.flowus_prompt_generator import (
     FlowUsPromptGenerator
 )
 
-# 创建算子实例
-generator = FlowUsPromptGenerator(llm_serving=llm)
+# 创建算子实例（可选设置 seed 以复现结果）
+generator = FlowUsPromptGenerator(llm_serving=llm, seed=42)
 
 # 在 pipeline 中执行
 generator.run(
@@ -74,15 +74,18 @@ class FlowUsPromptGenerator(OperatorABC):
         "Here is the detailed content of the reference JSON:\n{json_content}"
     )
     
-    def __init__(self, llm_serving: LLMServingABC):
+    def __init__(self, llm_serving: LLMServingABC, seed: Optional[int] = None):
         """
         初始化生成器
         
         Args:
             llm_serving: LLM 服务对象
+            seed: 随机种子（可选，设置后每次 run 结果可复现）
         """
         self.llm_serving = llm_serving
         self.logger = get_logger()
+        self.seed = seed
+        self.rng = random.Random(seed) if seed is not None else random.Random()
     
     @staticmethod
     def get_desc(lang: str = "zh") -> str:
@@ -92,6 +95,7 @@ class FlowUsPromptGenerator(OperatorABC):
                 "从 FlowUs JSON 模板目录生成 prompt，随机选择模板并使用行的 topic 字段。\n"
                 "输入参数：\n"
                 "- llm_serving: LLM 服务对象\n"
+                "- seed: 随机种子（可选，设置后结果可复现）\n"
                 "- flowus_json_dir: FlowUs JSON 模板目录路径\n"
                 "- input_topic_key: 主题字段名\n"
                 "- output_key: 输出字段名\n"
@@ -229,7 +233,7 @@ class FlowUsPromptGenerator(OperatorABC):
         output_key: str = "generated_prompt",
         language: str = "zh",
         count: Optional[int] = None,
-        seed: int = 42,
+        seed: Optional[int] = None,
         **kwargs
     ) -> str:
         """
@@ -242,7 +246,7 @@ class FlowUsPromptGenerator(OperatorABC):
             output_key: 输出字段名
             language: 生成语言（zh/en）
             count: 生成数量（None 表示处理所有行）
-            seed: 随机种子
+            seed: 随机种子（可选，覆盖初始化时的 seed）
             
         Returns:
             输出字段名
@@ -252,6 +256,10 @@ class FlowUsPromptGenerator(OperatorABC):
         # 参数验证
         if language not in {"zh", "en"}:
             raise ValueError(f"--language must be one of: zh, en, got {language}")
+        
+        # 使用 run 时传入的 seed 或初始化时的 seed
+        current_seed = seed if seed is not None else self.seed
+        rng = random.Random(current_seed) if current_seed is not None else random.Random()
         
         # 加载模板
         templates = self._load_templates(flowus_json_dir)
@@ -273,9 +281,6 @@ class FlowUsPromptGenerator(OperatorABC):
             self.logger.warning("Empty dataframe, nothing to process")
             storage.write(dataframe)
             return output_key
-        
-        # 初始化随机数生成器
-        rng = random.Random(seed)
         
         # 为每行生成 prompt
         results = []
@@ -339,7 +344,7 @@ class FlowUsPromptGenerator(OperatorABC):
         
         self.logger.info(
             f"Saved {len(dataframe)} rows to {output_file} "
-            f"(templates={len(templates)}, success={success_count}, failed={failed_count})"
+            f"(templates={len(templates)}, seed={current_seed}, success={success_count}, failed={failed_count})"
         )
         
         return output_key
