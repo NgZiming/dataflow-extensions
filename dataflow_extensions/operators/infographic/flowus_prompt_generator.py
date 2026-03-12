@@ -99,6 +99,7 @@ class FlowUsPromptGenerator(OperatorABC):
                 "- seed: 随机种子（可选，设置后结果可复现）\n"
                 "- flowus_json_dir: FlowUs JSON 模板目录路径\n"
                 "- input_topic_key: 主题字段名\n"
+                "- aspect_ratios_file: 宽高比配置文件路径\n"
                 "- output_key: 输出字段名\n"
                 "- language: 生成语言（zh/en）\n"
             )
@@ -144,6 +145,51 @@ class FlowUsPromptGenerator(OperatorABC):
         
         self.logger.info(f"Loaded {len(templates)} valid templates")
         return templates
+    
+    def _load_aspect_ratios(self, aspect_ratios_file: str) -> Tuple[List[str], List[float]]:
+        """
+        加载宽高比配置
+        
+        Args:
+            aspect_ratios_file: 宽高比配置文件路径
+            
+        Returns:
+            (ratios, weights) 元组
+        """
+        file_path = Path(aspect_ratios_file)
+        if not file_path.exists():
+            self.logger.warning(f"Aspect ratios file not found: {aspect_ratios_file}, using defaults")
+            return ["1:1", "16:9", "9:16", "4:3", "3:4"], [1.0, 1.0, 1.0, 1.0, 1.0]
+        
+        with file_path.open("r", encoding="utf-8") as f:
+            payload = json.load(f)
+        
+        ratios = payload.get("ratios", [])
+        if not isinstance(ratios, list) or not ratios:
+            self.logger.warning(f"No valid ratios in {aspect_ratios_file}, using defaults")
+            return ["1:1", "16:9", "9:16"], [1.0, 1.0, 1.0]
+        
+        ratio_values: List[str] = []
+        ratio_weights: List[float] = []
+        
+        for item in ratios:
+            if not isinstance(item, dict):
+                continue
+            ratio = item.get("ratio")
+            weight = item.get("weight")
+            if not isinstance(ratio, str) or not ratio.strip():
+                continue
+            if not isinstance(weight, (int, float)) or float(weight) <= 0:
+                continue
+            ratio_values.append(ratio.strip())
+            ratio_weights.append(float(weight))
+        
+        if not ratio_values:
+            self.logger.warning(f"No valid ratio entries in {aspect_ratios_file}, using defaults")
+            return ["1:1", "16:9", "9:16"], [1.0, 1.0, 1.0]
+        
+        self.logger.info(f"Loaded {len(ratio_values)} aspect ratios from {aspect_ratios_file}")
+        return ratio_values, ratio_weights
     
     def _extract_prompt_field(self, payload: Any) -> str:
         """
@@ -202,6 +248,7 @@ class FlowUsPromptGenerator(OperatorABC):
         language: str = "zh",
         count: Optional[int] = None,
         seed: Optional[int] = None,
+        aspect_ratios_file: Optional[str] = None,
         **kwargs
     ) -> str:
         """
@@ -217,6 +264,7 @@ class FlowUsPromptGenerator(OperatorABC):
             language: 生成语言（zh/en）
             count: 生成数量（None 表示处理所有行）
             seed: 随机种子（可选，覆盖初始化时的 seed）
+            aspect_ratios_file: 宽高比配置文件路径（可选）
             
         Returns:
             输出字段名
@@ -233,6 +281,11 @@ class FlowUsPromptGenerator(OperatorABC):
         
         # 加载模板
         templates = self._load_templates(flowus_json_dir)
+        
+        # 加载宽高比配置（可选）
+        if aspect_ratios_file is None:
+            aspect_ratios_file = self.DEFAULT_ASPECT_RATIOS_FILE
+        ratio_values, ratio_weights = self._load_aspect_ratios(aspect_ratios_file)
         
         # 读取数据
         dataframe: pd.DataFrame = storage.read("dataframe")
@@ -259,6 +312,7 @@ class FlowUsPromptGenerator(OperatorABC):
         template_infos: List[Tuple[str, Any]] = []  # (template_path, template_content)
         topics: List[str] = []
         original_prompts: List[str] = []
+        aspect_ratios_used: List[str] = []
         
         for idx, row in dataframe.iterrows():
             try:
@@ -273,10 +327,13 @@ class FlowUsPromptGenerator(OperatorABC):
                 template = template_info["content"]
                 template_path = str(template_info["path"])
                 
+                # 随机选择一个宽高比
+                aspect_ratio = rng.choices(ratio_values, weights=ratio_weights, k=1)[0]
+                
                 # 提取原始 prompt（如果有）
                 original_prompt = self._extract_prompt_field(template)
                 
-                # 构建系统 prompt
+                # 构建系统 prompt（可以加入 aspect_ratio 信息）
                 system_prompt = self._build_system_prompt(language, topic, template)
                 
                 # 准备 user input
@@ -287,6 +344,7 @@ class FlowUsPromptGenerator(OperatorABC):
                 template_infos.append((template_path, template))
                 topics.append(topic)
                 original_prompts.append(original_prompt)
+                aspect_ratios_used.append(aspect_ratio)
                 
             except Exception as e:
                 self.logger.error(f"Row {idx}: Failed to prepare prompt: {e}")
@@ -296,6 +354,7 @@ class FlowUsPromptGenerator(OperatorABC):
                 template_infos.append(("", {}))
                 topics.append("")
                 original_prompts.append("")
+                aspect_ratios_used.append("")
         
         self.logger.info(f"Prepared {len(llm_inputs)} prompts for batch processing")
         
@@ -303,10 +362,9 @@ class FlowUsPromptGenerator(OperatorABC):
         self.logger.info("Sending batch request to LLM...")
         try:
             # 注意：generate_from_input 内部会处理 batch
-            # 如果 API 不支持多 system_prompt，可能需要调整
             generated_outputs = self.llm_serving.generate_from_input(
                 user_inputs=llm_inputs,
-                system_prompt=system_prompts[0] if system_prompts else "",  # 使用第一个 system_prompt
+                system_prompt=system_prompts[0] if system_prompts else "",
                 json_schema=None,
             )
             self.logger.info(f"Batch LLM response received: {len(generated_outputs)} outputs")
@@ -336,6 +394,7 @@ class FlowUsPromptGenerator(OperatorABC):
                     "index": idx,
                     "topic": topics[idx],
                     "template_path": template_infos[idx][0],
+                    "aspect_ratio": aspect_ratios_used[idx],
                     "generated_prompt": generated,
                     "original_prompt": original_prompts[idx],
                 })
@@ -347,6 +406,7 @@ class FlowUsPromptGenerator(OperatorABC):
                     "index": idx,
                     "topic": topics[idx],
                     "template_path": template_infos[idx][0],
+                    "aspect_ratio": aspect_ratios_used[idx],
                     "generated_prompt": "",
                     "original_prompt": original_prompts[idx],
                     "error": str(e),
@@ -355,6 +415,7 @@ class FlowUsPromptGenerator(OperatorABC):
         # Step 4: 更新 dataframe
         dataframe[output_key] = [r["generated_prompt"] for r in results]
         dataframe["template_used"] = [r["template_path"] for r in results]
+        dataframe["aspect_ratio"] = [r["aspect_ratio"] for r in results]
         
         # 保存
         output_file = storage.write(dataframe)
