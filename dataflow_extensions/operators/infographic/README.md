@@ -3,6 +3,58 @@
 包含信息图（Infographic）相关的算子，用于生成结构化的信息图设计提示。
 
 ## 算子列表
+### FlowUsPromptGenerator
+
+**功能**: 从 FlowUs JSON 模板目录中随机采样模板，使用 LLM 根据模板结构和行数据生成新的 prompt。
+
+**输入参数**:
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `llm_serving` | `LLMServingABC` | 是 | LLM 服务对象 |
+| `flowus_json_dir` | `str` | 是 | FlowUs JSON 模板目录路径 |
+| `aspect_ratios_file` | `str` | 是 | 宽高比配置文件路径 |
+| `seed` | `int` | 否 | 随机种子（设置后结果可复现） |
+
+**运行参数**:
+| 参数 | 类型 | 默认值 | 说明 |
+|------|------|--------|------|
+| `input_topic_key` | `str` | `"topic"` | 从 dataframe 行中读取主题的字段名 |
+| `output_key` | `str` | `"generated_prompt"` | 输出字段名 |
+| `language` | `str` | `"zh"` | 生成语言（zh/en） |
+
+**输出字段**: `generated_prompt`（嵌套 dict 结构，包含 `generated_prompt`、`template_path`、`aspect_ratio`）
+
+**特点**:
+- 从目录随机选择 JSON 模板
+- 从行的 `input_topic_key` 字段获取主题
+- 保持模板 JSON 结构
+- 支持中英文生成
+- 批量处理模式（一次性发送所有请求）
+- 模板和宽高比配置在初始化时加载，避免重复 IO
+
+**使用示例**:
+```python
+from dataflow_extensions.operators.infographic import FlowUsPromptGenerator
+
+# 创建算子实例（必填参数）
+generator = FlowUsPromptGenerator(
+    llm_serving=llm,
+    flowus_json_dir="./data/flowus_json",
+    aspect_ratios_file="metadata/aspect_ratios.json",
+    seed=42,  # 可选
+)
+
+# 在 pipeline 中执行
+generator.run(
+    storage,
+    input_topic_key="topic",
+    output_key="generated_prompt",
+    language="zh",
+)
+```
+
+---
+
 
 ### InfographicStyleSelector
 
