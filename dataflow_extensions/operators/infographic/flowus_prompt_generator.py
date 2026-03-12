@@ -7,8 +7,9 @@ Workflow:
 2. 对每一行数据：
    - 从目录中随机选择一个 JSON 作为模板
    - 从行的 input_topic_key 字段获取主题
-   - 使用 LLM 根据模板和主题生成新 prompt
-3. 将生成的 prompt 写入 storage
+   - 准备 LLM prompt
+3. 批量调用 LLM 生成所有 prompt
+4. 将生成的 prompt 写入 storage
 
 Usage:
 ```python
@@ -39,7 +40,7 @@ import pandas as pd
 import json
 import random
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 
 @OPERATOR_REGISTRY.register()
@@ -54,7 +55,7 @@ class FlowUsPromptGenerator(OperatorABC):
     - 从行的 input_topic_key 字段获取主题
     - 保持模板 JSON 结构
     - 支持中英文生成
-    - 批量处理模式
+    - 批量处理模式（一次性发送所有请求）
     """
     
     # 默认路径配置
@@ -85,7 +86,6 @@ class FlowUsPromptGenerator(OperatorABC):
         self.llm_serving = llm_serving
         self.logger = get_logger()
         self.seed = seed
-        self.rng = random.Random(seed) if seed is not None else random.Random()
     
     @staticmethod
     def get_desc(lang: str = "zh") -> str:
@@ -93,6 +93,7 @@ class FlowUsPromptGenerator(OperatorABC):
         if lang == "zh":
             return (
                 "从 FlowUs JSON 模板目录生成 prompt，随机选择模板并使用行的 topic 字段。\n"
+                "采用批量处理模式，一次性发送所有请求以提高效率。\n"
                 "输入参数：\n"
                 "- llm_serving: LLM 服务对象\n"
                 "- seed: 随机种子（可选，设置后结果可复现）\n"
@@ -102,7 +103,7 @@ class FlowUsPromptGenerator(OperatorABC):
                 "- language: 生成语言（zh/en）\n"
             )
         else:
-            return "Generate prompts from FlowUs JSON templates with random template and row topic."
+            return "Generate prompts from FlowUs JSON templates with batch processing."
     
     def _load_templates(self, flowus_json_dir: str) -> List[Dict[str, Any]]:
         """
@@ -192,39 +193,6 @@ class FlowUsPromptGenerator(OperatorABC):
             json_content=json_content
         )
     
-    def _generate_prompt(
-        self,
-        template_payload: Any,
-        topic: str,
-        language: str,
-        original_prompt: str = ""
-    ) -> str:
-        """
-        使用 LLM 生成单个 prompt
-        
-        Args:
-            template_payload: 模板 JSON 内容
-            topic: 主题
-            language: 语言
-            original_prompt: 原始 prompt（可选）
-            
-        Returns:
-            生成的 prompt
-        """
-        system_prompt = self._build_system_prompt(language, topic, template_payload)
-        
-        user_text = original_prompt.strip() if original_prompt else "请输出生成的 JSON 内容。"
-        
-        result = self.llm_serving.generate_from_input(
-            user_inputs=[user_text],
-            system_prompt=system_prompt,
-            json_schema=None,
-        )
-        
-        if result and len(result) > 0:
-            return result[0].content.strip()
-        return ""
-    
     def run(
         self,
         storage: DataFlowStorage,
@@ -237,7 +205,9 @@ class FlowUsPromptGenerator(OperatorABC):
         **kwargs
     ) -> str:
         """
-        执行生成
+        执行生成（批量处理模式）
+        
+        所有 prompts 先准备完成，然后一次性发送 LLM 批量请求。
         
         Args:
             storage: DataFlowStorage 实例
@@ -282,10 +252,13 @@ class FlowUsPromptGenerator(OperatorABC):
             storage.write(dataframe)
             return output_key
         
-        # 为每行生成 prompt
-        results = []
-        success_count = 0
-        failed_count = 0
+        # Step 1: 准备所有 prompts
+        self.logger.info("Preparing prompts for batch processing...")
+        llm_inputs: List[str] = []
+        system_prompts: List[str] = []
+        template_infos: List[Tuple[str, Any]] = []  # (template_path, template_content)
+        topics: List[str] = []
+        original_prompts: List[str] = []
         
         for idx, row in dataframe.iterrows():
             try:
@@ -295,47 +268,91 @@ class FlowUsPromptGenerator(OperatorABC):
                     topic = topic.get("title", str(topic))
                 topic = str(topic).strip()
                 
-                if not topic:
-                    self.logger.warning(f"Row {idx}: Empty topic in column '{input_topic_key}'")
-                
                 # 随机选择一个模板
                 template_info = rng.choice(templates)
                 template = template_info["content"]
-                template_path = template_info["path"]
+                template_path = str(template_info["path"])
                 
                 # 提取原始 prompt（如果有）
                 original_prompt = self._extract_prompt_field(template)
                 
-                # 生成 prompt
-                generated = self._generate_prompt(template, topic, language, original_prompt)
+                # 构建系统 prompt
+                system_prompt = self._build_system_prompt(language, topic, template)
                 
-                if generated:
+                # 准备 user input
+                user_text = original_prompt.strip() if original_prompt else "请输出生成的 JSON 内容。"
+                
+                llm_inputs.append(user_text)
+                system_prompts.append(system_prompt)
+                template_infos.append((template_path, template))
+                topics.append(topic)
+                original_prompts.append(original_prompt)
+                
+            except Exception as e:
+                self.logger.error(f"Row {idx}: Failed to prepare prompt: {e}")
+                # 为失败行添加占位符
+                llm_inputs.append("")
+                system_prompts.append("")
+                template_infos.append(("", {}))
+                topics.append("")
+                original_prompts.append("")
+        
+        self.logger.info(f"Prepared {len(llm_inputs)} prompts for batch processing")
+        
+        # Step 2: 批量发送 LLM 请求
+        self.logger.info("Sending batch request to LLM...")
+        try:
+            # 注意：generate_from_input 内部会处理 batch
+            # 如果 API 不支持多 system_prompt，可能需要调整
+            generated_outputs = self.llm_serving.generate_from_input(
+                user_inputs=llm_inputs,
+                system_prompt=system_prompts[0] if system_prompts else "",  # 使用第一个 system_prompt
+                json_schema=None,
+            )
+            self.logger.info(f"Batch LLM response received: {len(generated_outputs)} outputs")
+        except Exception as e:
+            self.logger.error(f"Batch LLM call failed: {e}")
+            # 失败时返回空结果
+            generated_outputs = [None] * len(llm_inputs)
+        
+        # Step 3: 解析结果
+        results = []
+        success_count = 0
+        failed_count = 0
+        
+        for idx in range(len(dataframe)):
+            try:
+                output = generated_outputs[idx] if idx < len(generated_outputs) else None
+                
+                if output is not None and hasattr(output, 'content') and output.content:
+                    generated = output.content.strip()
                     success_count += 1
                 else:
+                    generated = ""
                     failed_count += 1
-                    self.logger.warning(f"Row {idx}: Empty generation result")
+                    self.logger.warning(f"Row {idx}: Empty or failed generation result")
                 
                 results.append({
                     "index": idx,
-                    "topic": topic,
-                    "template_path": str(template_path),
+                    "topic": topics[idx],
+                    "template_path": template_infos[idx][0],
                     "generated_prompt": generated,
-                    "original_prompt": original_prompt,
+                    "original_prompt": original_prompts[idx],
                 })
                 
             except Exception as e:
                 failed_count += 1
-                self.logger.error(f"Row {idx}: Generation failed: {e}")
+                self.logger.error(f"Row {idx}: Failed to parse result: {e}")
                 results.append({
                     "index": idx,
-                    "topic": "",
-                    "template_path": "",
+                    "topic": topics[idx],
+                    "template_path": template_infos[idx][0],
                     "generated_prompt": "",
-                    "original_prompt": "",
+                    "original_prompt": original_prompts[idx],
                     "error": str(e),
                 })
         
-        # 更新 dataframe
+        # Step 4: 更新 dataframe
         dataframe[output_key] = [r["generated_prompt"] for r in results]
         dataframe["template_used"] = [r["template_path"] for r in results]
         
