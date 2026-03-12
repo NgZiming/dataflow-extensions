@@ -111,10 +111,6 @@ class FlowUsPromptGenerator(OperatorABC):
         self._ratio_weights: List[float] = []
         if aspect_ratios_file:
             self._ratio_values, self._ratio_weights = self._load_aspect_ratios(aspect_ratios_file)
-        else:
-            # 使用默认值
-            self._ratio_values = ["1:1", "16:9", "9:16", "4:3", "3:4"]
-            self._ratio_weights = [1.0, 1.0, 1.0, 1.0, 1.0]
     
     @staticmethod
     def get_desc(lang: str = "zh") -> str:
@@ -185,19 +181,21 @@ class FlowUsPromptGenerator(OperatorABC):
             
         Returns:
             (ratios, weights) 元组
+            
+        Raises:
+            FileNotFoundError: 文件不存在时抛出异常
+            ValueError: 文件格式无效时抛出异常
         """
         file_path = Path(aspect_ratios_file)
         if not file_path.exists():
-            self.logger.warning(f"Aspect ratios file not found: {aspect_ratios_file}, using defaults")
-            return ["1:1", "16:9", "9:16", "4:3", "3:4"], [1.0, 1.0, 1.0, 1.0, 1.0]
+            raise FileNotFoundError(f"Aspect ratios file not found: {aspect_ratios_file}")
         
         with file_path.open("r", encoding="utf-8") as f:
             payload = json.load(f)
         
         ratios = payload.get("ratios", [])
         if not isinstance(ratios, list) or not ratios:
-            self.logger.warning(f"No valid ratios in {aspect_ratios_file}, using defaults")
-            return ["1:1", "16:9", "9:16"], [1.0, 1.0, 1.0]
+            raise ValueError(f"'ratios' must be a non-empty list in {aspect_ratios_file}")
         
         ratio_values: List[str] = []
         ratio_weights: List[float] = []
@@ -215,8 +213,7 @@ class FlowUsPromptGenerator(OperatorABC):
             ratio_weights.append(float(weight))
         
         if not ratio_values:
-            self.logger.warning(f"No valid ratio entries in {aspect_ratios_file}, using defaults")
-            return ["1:1", "16:9", "9:16"], [1.0, 1.0, 1.0]
+            raise ValueError(f"No valid ratio entries in {aspect_ratios_file}")
         
         self.logger.info(f"Loaded {len(ratio_values)} aspect ratios from {aspect_ratios_file}")
         return ratio_values, ratio_weights
@@ -354,9 +351,7 @@ class FlowUsPromptGenerator(OperatorABC):
             # 使用初始化时加载的缓存
             ratio_values, ratio_weights = self._ratio_values, self._ratio_weights
         else:
-            # 使用默认值
-            ratio_values = ["1:1", "16:9", "9:16", "4:3", "3:4"]
-            ratio_weights = [1.0, 1.0, 1.0, 1.0, 1.0]
+            raise ValueError("aspect_ratios_file must be provided either in __init__ or run()")
         
         # 读取数据
         dataframe: pd.DataFrame = storage.read("dataframe")
