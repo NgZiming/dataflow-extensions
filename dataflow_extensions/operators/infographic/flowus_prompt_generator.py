@@ -3,9 +3,9 @@
 从 FlowUs JSON 模板目录中随机采样模板，使用 LLM 根据模板结构和行数据生成新的 prompt。
 
 Workflow:
-1. 扫描 flowus_json_dir 目录下的所有 JSON 文件
+1. 初始化时加载 flowus_json_dir 目录下的所有 JSON 文件（可选）
 2. 对每一行数据：
-   - 从目录中随机选择一个 JSON 作为模板
+   - 从缓存的模板中随机选择一个 JSON 作为模板
    - 从行的 input_topic_key 字段获取主题
    - 准备 LLM prompt
 3. 批量调用 LLM 生成所有 prompt
@@ -17,13 +17,12 @@ from dataflow_extensions.operators.infographic.flowus_prompt_generator import (
     FlowUsPromptGenerator
 )
 
-# 创建算子实例（可选设置 seed 以复现结果）
-generator = FlowUsPromptGenerator(llm_serving=llm, seed=42)
+# 创建算子实例（可选设置 seed 和模板目录）
+generator = FlowUsPromptGenerator(llm_serving=llm, seed=42, flowus_json_dir="./data/flowus_json")
 
 # 在 pipeline 中执行
 generator.run(
     storage,
-    flowus_json_dir="./data/flowus_json",
     input_topic_key="topic",
     output_key="generated_prompt",
     language="zh",
@@ -56,6 +55,7 @@ class FlowUsPromptGenerator(OperatorABC):
     - 保持模板 JSON 结构
     - 支持中英文生成
     - 批量处理模式（一次性发送所有请求）
+    - 模板在初始化时加载，避免重复 IO
     """
     
     # 默认路径配置
@@ -75,17 +75,28 @@ class FlowUsPromptGenerator(OperatorABC):
         "Here is the detailed content of the reference JSON:\n{json_content}"
     )
     
-    def __init__(self, llm_serving: LLMServingABC, seed: Optional[int] = None):
+    def __init__(
+        self,
+        llm_serving: LLMServingABC,
+        seed: Optional[int] = None,
+        flowus_json_dir: Optional[str] = None
+    ):
         """
         初始化生成器
         
         Args:
             llm_serving: LLM 服务对象
             seed: 随机种子（可选，设置后每次 run 结果可复现）
+            flowus_json_dir: FlowUs JSON 模板目录路径（可选，初始化时加载模板）
         """
         self.llm_serving = llm_serving
         self.logger = get_logger()
         self.seed = seed
+        self._templates: List[Dict[str, Any]] = []
+        
+        # 如果初始化时提供了目录，立即加载模板
+        if flowus_json_dir:
+            self._templates = self._load_templates(flowus_json_dir)
     
     @staticmethod
     def get_desc(lang: str = "zh") -> str:
@@ -94,10 +105,12 @@ class FlowUsPromptGenerator(OperatorABC):
             return (
                 "从 FlowUs JSON 模板目录生成 prompt，随机选择模板并使用行的 topic 字段。\n"
                 "采用批量处理模式，一次性发送所有请求以提高效率。\n"
+                "模板在初始化时加载，避免重复 IO。\n"
                 "输入参数：\n"
                 "- llm_serving: LLM 服务对象\n"
                 "- seed: 随机种子（可选，设置后结果可复现）\n"
-                "- flowus_json_dir: FlowUs JSON 模板目录路径\n"
+                "- flowus_json_dir: FlowUs JSON 模板目录路径（可选，初始化时加载）\n"
+                "- flowus_json_dir_run: run 时指定的模板目录（可选）\n"
                 "- input_topic_key: 主题字段名\n"
                 "- aspect_ratios_file: 宽高比配置文件路径\n"
                 "- output_key: 输出字段名\n"
@@ -239,10 +252,23 @@ class FlowUsPromptGenerator(OperatorABC):
             json_content=json_content
         )
     
+    def reload_templates(self, flowus_json_dir: str) -> int:
+        """
+        重新加载模板
+        
+        Args:
+            flowus_json_dir: FlowUs JSON 目录路径
+            
+        Returns:
+            加载的模板数量
+        """
+        self._templates = self._load_templates(flowus_json_dir)
+        return len(self._templates)
+    
     def run(
         self,
         storage: DataFlowStorage,
-        flowus_json_dir: str,
+        flowus_json_dir: Optional[str] = None,
         input_topic_key: str = "topic",
         output_key: str = "generated_prompt",
         language: str = "zh",
@@ -258,7 +284,7 @@ class FlowUsPromptGenerator(OperatorABC):
         
         Args:
             storage: DataFlowStorage 实例
-            flowus_json_dir: FlowUs JSON 模板目录路径
+            flowus_json_dir: FlowUs JSON 模板目录路径（可选，覆盖初始化时的设置）
             input_topic_key: 主题字段名（从 dataframe 行中读取）
             output_key: 输出字段名
             language: 生成语言（zh/en）
@@ -279,8 +305,16 @@ class FlowUsPromptGenerator(OperatorABC):
         current_seed = seed if seed is not None else self.seed
         rng = random.Random(current_seed) if current_seed is not None else random.Random()
         
-        # 加载模板
-        templates = self._load_templates(flowus_json_dir)
+        # 确定模板目录：优先使用 run 时传入的，否则使用初始化时的
+        templates_dir = flowus_json_dir
+        if templates_dir is not None:
+            # run 时传入的目录，加载模板
+            templates = self._load_templates(templates_dir)
+        elif self._templates:
+            # 使用初始化时加载的缓存
+            templates = self._templates
+        else:
+            raise ValueError("flowus_json_dir must be provided either in __init__ or run()")
         
         # 加载宽高比配置（可选）
         if aspect_ratios_file is None:
