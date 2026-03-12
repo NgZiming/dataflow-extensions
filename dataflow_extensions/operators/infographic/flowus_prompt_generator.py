@@ -86,7 +86,7 @@ class FlowUsPromptGenerator(OperatorABC):
         llm_serving: LLMServingABC,
         flowus_json_dir: str,
         aspect_ratios_file: str,
-        seed: Optional[int] = None,
+        seed: int = 42,
     ):
         """
         初始化生成器
@@ -315,7 +315,9 @@ class FlowUsPromptGenerator(OperatorABC):
         aspect_ratios_used: List[str] = []
 
         for idx, row in dataframe.iterrows():
-            topic: str = row[input_topic_key]
+            topic = row[input_topic_key]
+            if isinstance(topic, dict):
+                topic = topic.get("topic", "")
 
             # 随机选择一个模板
             template_info = self.rng.choice(self._templates)

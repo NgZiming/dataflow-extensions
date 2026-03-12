@@ -148,8 +148,8 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
 
 def main():
     s3_ep = "http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/"
-    s3_ak = "81E020BE381B41CEBE7C1034F6AE451A"
-    s3_sk = "68440A553C9D4DB2AC751852B76E1E51"
+    s3_ak = ""
+    s3_sk = ""
     os.environ["DF_API_KEY"] = "EMPTY"
 
     pipeline = InfoGraphPipeline(
@@ -158,7 +158,7 @@ def main():
         s3_ep=s3_ep,
         s3_ak=s3_ak,
         s3_sk=s3_sk,
-        max_workers=100,
+        max_workers=120,
     )
     pipeline.compile()
     pipeline.forward(batch_size=10_000)

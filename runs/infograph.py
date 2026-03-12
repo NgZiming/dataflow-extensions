@@ -1,11 +1,11 @@
 import os
 
-from dataflow.pipeline.Pipeline import StreamBatchedPipelineABC
+from dataflow.pipeline.Pipeline import PartitionedPipelineABC
 from dataflow.pipeline.plugin import S3CacheStorage
 from dataflow.utils.s3_plugin import (
-    S3JsonlStorage,
     get_s3_client,
     list_s3_objects_detailed,
+    S3JsonlStorage,
 )
 from dataflow.serving.api_llm_serving_request import APILLMServing_request
 
@@ -28,7 +28,6 @@ from dataflow_extensions.operators.infographic.parts.merger import (
     InfographicPromptMerger,
 )
 
-# STD_KEYS = ["prompt", "response"]
 STD_KEYS = ["remark", "content"]
 
 # Output keys for each part (4 combined parts)
@@ -42,7 +41,7 @@ PART_KEYS = [
 ]
 
 
-class InfoGraphPipeline(StreamBatchedPipelineABC):
+class InfoGraphPipeline(PartitionedPipelineABC):
     def __init__(
         self,
         s3_output_dir: str,
@@ -74,6 +73,10 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             model_name="/data/share/models/Qwen3.5-122B-A10B/",
             max_workers=max_workers,
             temperature=0.1,
+            max_completion_tokens=4096,
+            chat_template_kwargs={
+                "enable_thinking": False,
+            },
         )
 
         # Create operators (4 combined parts)
@@ -136,6 +139,7 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
             self.storage.step(),
             STD_KEYS[0],
             STD_KEYS[1],
+            PART_KEYS[0],
             [
                 PART_KEYS[1],  # part12_config_style
                 PART_KEYS[2],  # part34_text_system
@@ -148,8 +152,8 @@ class InfoGraphPipeline(StreamBatchedPipelineABC):
 
 def main():
     s3_ep = "http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/"
-    s3_ak = os.environ.get("AK", "")
-    s3_sk = os.environ.get("SK", "")
+    s3_ak = ""
+    s3_sk = ""
     os.environ["DF_API_KEY"] = "EMPTY"
 
     client = get_s3_client(s3_ep, s3_ak, s3_sk)
@@ -164,15 +168,15 @@ def main():
     )
 
     pipeline = InfoGraphPipeline(
-        s3_output_dir="s3://pedia-doc-ai/wuziming/science-daily-flow/v11/",
+        s3_output_dir="s3://pedia-doc-ai/wuziming/science-daily-flow/v17/",
         s3_input_files=s3_input_files,
         s3_ep=s3_ep,
         s3_ak=s3_ak,
         s3_sk=s3_sk,
-        max_workers=60,
+        max_workers=100,
     )
     pipeline.compile()
-    pipeline.forward(batch_size=1_000)
+    pipeline.forward(partitions=3)
 
 
 if __name__ == "__main__":
