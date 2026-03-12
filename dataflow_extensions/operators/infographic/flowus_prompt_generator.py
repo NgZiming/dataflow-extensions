@@ -314,11 +314,16 @@ class FlowUsPromptGenerator(OperatorABC):
         topics: List[str] = []
         aspect_ratios_used: List[str] = []
 
-        for idx, row in dataframe.iterrows():
-            topic = row[input_topic_key]
+        request_dicts: List[Dict] = []
+        for row in dataframe.to_dict(orient="records"):
+            topic = row.get(input_topic_key, None)
             if isinstance(topic, dict):
-                topic = topic.get("topic", "")
+                topic = topic.get("topic", None)
 
+            if not topic:
+                continue
+
+            request_dicts.append(row)
             # 随机选择一个模板
             template_info = self.rng.choice(self._templates)
             template = template_info["content"]
@@ -357,7 +362,7 @@ class FlowUsPromptGenerator(OperatorABC):
         # Step 3: 解析结果
         results = []
         for d, output, template_info, aspect_ratio in zip(
-            dataframe.to_dict(orient="records"),
+            request_dicts,
             generated_outputs,
             template_infos,
             aspect_ratios_used,
@@ -375,6 +380,6 @@ class FlowUsPromptGenerator(OperatorABC):
         output_df = pd.DataFrame(results)
         output_file = storage.write(output_df)
 
-        self.logger.info(f"Saved {len(dataframe)} rows to {output_file}")
+        self.logger.info(f"Saved {len(output_df)} rows to {output_file}")
 
         return output_key
