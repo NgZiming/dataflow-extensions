@@ -37,7 +37,7 @@ prmopt = """**输入内容：**
 
 import os
 
-from dataflow.pipeline.Pipeline import StreamBatchedPipelineABC
+from dataflow.pipeline.Pipeline import PartitionedPipelineABC
 from dataflow.pipeline.plugin import S3CacheStorage
 from dataflow.utils.s3_plugin import (
     S3JsonlStorage,
@@ -54,7 +54,7 @@ from dataflow_extensions.operators.infographic.flowus_prompt_generator import (
 )
 
 
-class InfoGraphPipeline(StreamBatchedPipelineABC):
+class InfoGraphPipeline(PartitionedPipelineABC):
     def __init__(
         self,
         s3_output_dir: str,
@@ -134,7 +134,7 @@ def main():
     s3_input_files = s3_input_files[100:]
 
     pipeline = InfoGraphPipeline(
-        s3_output_dir="s3://pedia-doc-ai/wuziming/iwwc-flow-origin/v0/",
+        s3_output_dir="s3://pedia-doc-ai/wuziming/iwwc-flow-origin/v1/",
         s3_input_files=s3_input_files,
         s3_ep=s3_ep,
         s3_ak=s3_ak,
@@ -142,7 +142,7 @@ def main():
         max_workers=20,
     )
     pipeline.compile()
-    pipeline.forward(batch_size=1_000)
+    pipeline.forward(partitions=220)
 
 
 if __name__ == "__main__":
