@@ -1,12 +1,13 @@
 """FlowUs JSON 模板 Prompt 生成器 Operator.
 
-从 FlowUs JSON 模板中随机采样主题，使用 LLM 根据模板结构生成新的 prompt。
+从 FlowUs JSON 模板目录中随机采样模板，使用 LLM 根据模板结构生成新的 prompt。
 
 Workflow:
-1. 读取 storage 中的 FlowUs JSON 模板
-2. 从 topics_cc.json 随机采样主题
-3. 使用 LLM 根据模板和主题生成新 prompt
-4. 将生成的 prompt 写入 storage
+1. 扫描 flowus_json_dir 目录下的所有 JSON 文件
+2. 对每一行数据，从目录中随机选择一个 JSON 作为模板
+3. 从 topics_cc.json 随机采样主题
+4. 使用 LLM 根据模板和主题生成新 prompt
+5. 将生成的 prompt 写入 storage
 
 Usage:
 ```python
@@ -20,7 +21,7 @@ generator = FlowUsPromptGenerator(llm_serving=llm)
 # 在 pipeline 中执行
 generator.run(
     storage,
-    flowus_json_key="flowus_template",
+    flowus_json_dir="./data/flowus_json",
     topics_file="metadata/topics_cc.json",
     output_key="generated_prompt",
     language="zh",
@@ -45,9 +46,10 @@ class FlowUsPromptGenerator(OperatorABC):
     """
     FlowUs JSON 模板 Prompt 生成器
     
-    从 FlowUs JSON 模板中随机采样主题，使用 LLM 根据模板结构生成新的 prompt。
+    从 FlowUs JSON 模板目录中随机采样模板，使用 LLM 根据模板结构生成新的 prompt。
     
     支持：
+    - 从目录随机选择 JSON 模板
     - 随机主题采样（从 topics_cc.json）
     - 保持模板 JSON 结构
     - 支持中英文生成
@@ -81,22 +83,64 @@ class FlowUsPromptGenerator(OperatorABC):
         """
         self.llm_serving = llm_serving
         self.logger = get_logger()
+        self._template_cache: List[Dict[str, Any]] = []
+        self._template_paths: List[Path] = []
     
     @staticmethod
     def get_desc(lang: str = "zh") -> str:
         """获取算子描述"""
         if lang == "zh":
             return (
-                "从 FlowUs JSON 模板生成 prompt，随机采样主题并用 LLM 根据模板结构生成新内容。\n"
+                "从 FlowUs JSON 模板目录生成 prompt，随机选择模板并随机采样主题。\n"
                 "输入参数：\n"
                 "- llm_serving: LLM 服务对象\n"
-                "- flowus_json_key: 存储 FlowUs JSON 模板的字段名\n"
+                "- flowus_json_dir: FlowUs JSON 模板目录路径\n"
                 "- topics_file: 主题文件路径\n"
                 "- output_key: 输出字段名\n"
                 "- language: 生成语言（zh/en）\n"
             )
         else:
-            return "Generate prompts from FlowUs JSON templates with random topic sampling."
+            return "Generate prompts from FlowUs JSON templates with random template and topic sampling."
+    
+    def _load_templates(self, flowus_json_dir: str) -> List[Dict[str, Any]]:
+        """
+        加载目录下所有 JSON 模板
+        
+        Args:
+            flowus_json_dir: FlowUs JSON 目录路径
+            
+        Returns:
+            模板列表
+        """
+        dir_path = Path(flowus_json_dir)
+        if not dir_path.exists():
+            raise FileNotFoundError(f"FlowUs JSON directory not found: {flowus_json_dir}")
+        if not dir_path.is_dir():
+            raise ValueError(f"Not a directory: {flowus_json_dir}")
+        
+        # 递归查找所有 JSON 文件
+        json_files = sorted(dir_path.rglob("*.json"))
+        
+        if not json_files:
+            raise FileNotFoundError(f"No JSON files found in: {flowus_json_dir}")
+        
+        self.logger.info(f"Found {len(json_files)} JSON template files in {flowus_json_dir}")
+        
+        # 加载所有模板
+        templates = []
+        for json_file in json_files:
+            try:
+                with json_file.open("r", encoding="utf-8") as f:
+                    template = json.load(f)
+                templates.append({
+                    "path": json_file,
+                    "content": template,
+                })
+            except Exception as e:
+                self.logger.warning(f"Failed to load {json_file}: {e}")
+        
+        self.logger.info(f"Loaded {len(templates)} valid templates")
+        return templates
     
     def _load_topics(self, topics_file: str, language: str) -> List[str]:
         """
@@ -214,13 +258,12 @@ class FlowUsPromptGenerator(OperatorABC):
     def run(
         self,
         storage: DataFlowStorage,
-        flowus_json_key: str = "flowus_template",
+        flowus_json_dir: str,
         topics_file: str = DEFAULT_TOPICS_FILE,
         output_key: str = "generated_prompt",
         language: str = "zh",
         count: Optional[int] = None,
         seed: int = 42,
-        aspect_ratios_file: Optional[str] = None,
         **kwargs
     ) -> str:
         """
@@ -228,13 +271,12 @@ class FlowUsPromptGenerator(OperatorABC):
         
         Args:
             storage: DataFlowStorage 实例
-            flowus_json_key: 存储 FlowUs JSON 模板的字段名
+            flowus_json_dir: FlowUs JSON 模板目录路径
             topics_file: 主题文件路径
             output_key: 输出字段名
             language: 生成语言（zh/en）
             count: 生成数量（None 表示处理所有行）
             seed: 随机种子
-            aspect_ratios_file: 宽高比配置文件（预留参数）
             
         Returns:
             输出字段名
@@ -244,6 +286,12 @@ class FlowUsPromptGenerator(OperatorABC):
         # 参数验证
         if language not in {"zh", "en"}:
             raise ValueError(f"--language must be one of: zh, en, got {language}")
+        
+        # 加载模板
+        templates = self._load_templates(flowus_json_dir)
+        
+        # 加载主题
+        topics = self._load_topics(topics_file, language)
         
         # 读取数据
         dataframe: pd.DataFrame = storage.read("dataframe")
@@ -259,9 +307,6 @@ class FlowUsPromptGenerator(OperatorABC):
             storage.write(dataframe)
             return output_key
         
-        # 加载主题
-        topics = self._load_topics(topics_file, language)
-        
         # 初始化随机数生成器
         rng = random.Random(seed)
         
@@ -272,14 +317,10 @@ class FlowUsPromptGenerator(OperatorABC):
         
         for idx, row in dataframe.iterrows():
             try:
-                # 获取模板 JSON
-                template = row.get(flowus_json_key)
-                if template is None:
-                    # 尝试从其他字段获取
-                    template = row.to_dict()
-                
-                if not isinstance(template, dict):
-                    template = json.loads(str(template)) if isinstance(template, str) else {}
+                # 随机选择一个模板
+                template_info = rng.choice(templates)
+                template = template_info["content"]
+                template_path = template_info["path"]
                 
                 # 随机采样主题
                 topic = rng.choice(topics)
@@ -299,6 +340,7 @@ class FlowUsPromptGenerator(OperatorABC):
                 results.append({
                     "index": idx,
                     "topic": topic,
+                    "template_path": str(template_path),
                     "generated_prompt": generated,
                     "original_prompt": original_prompt,
                 })
@@ -309,6 +351,7 @@ class FlowUsPromptGenerator(OperatorABC):
                 results.append({
                     "index": idx,
                     "topic": "",
+                    "template_path": "",
                     "generated_prompt": "",
                     "original_prompt": "",
                     "error": str(e),
@@ -317,13 +360,15 @@ class FlowUsPromptGenerator(OperatorABC):
         # 更新 dataframe
         dataframe[output_key] = [r["generated_prompt"] for r in results]
         dataframe["generated_topic"] = [r["topic"] for r in results]
+        dataframe["template_used"] = [r["template_path"] for r in results]
         
         # 保存
         output_file = storage.write(dataframe)
         
         self.logger.info(
             f"Saved {len(dataframe)} rows to {output_file} "
-            f"(success={success_count}, failed={failed_count})"
+            f"(templates={len(templates)}, topics={len(topics)}, "
+            f"success={success_count}, failed={failed_count})"
         )
         
         return output_key
