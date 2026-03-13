@@ -93,13 +93,14 @@ class InfoGraphPipeline(PartitionedPipelineRecoveryABC):
             STD_KEYS[1],  # input_content_key
             PART_KEYS[0],  # output_key (selected_style)
         )
+
         # Step 1: Part 1+2 - Global Configuration + Visual Style (uses style_selector output)
         self.op1.run(
             self.storage.step(),
             STD_KEYS[0],  # input_topic_key
             STD_KEYS[1],  # input_content_key
-            [PART_KEYS[0]],  # input_previous_outputs_key (includes style_selector)
             PART_KEYS[1],  # output_key
+            input_prev_1=PART_KEYS[0],  # style_selector output
         )
 
         # Step 2: Part 3+4 - Text System (Headline + Label) (uses style_selector + part12)
@@ -107,8 +108,9 @@ class InfoGraphPipeline(PartitionedPipelineRecoveryABC):
             self.storage.step(),
             STD_KEYS[0],
             STD_KEYS[1],
-            [PART_KEYS[0], PART_KEYS[1]],  # style_selector + part12_config_style
             PART_KEYS[2],
+            input_prev_1=PART_KEYS[0],  # style_selector
+            input_prev_2=PART_KEYS[1],  # part12_config_style
         )
 
         # Step 3: Part 5 - Core Content Nodes (uses style_selector + part12 + part34)
@@ -116,8 +118,10 @@ class InfoGraphPipeline(PartitionedPipelineRecoveryABC):
             self.storage.step(),
             STD_KEYS[0],
             STD_KEYS[1],
-            [PART_KEYS[0], PART_KEYS[1], PART_KEYS[2]],
             PART_KEYS[3],
+            input_prev_1=PART_KEYS[0],  # style_selector
+            input_prev_2=PART_KEYS[1],  # part12_config_style
+            input_prev_3=PART_KEYS[2],  # part34_text_system
         )
 
         # Step 4: Part 7+8 - Hard Constraints + Rendering (uses style_selector + part12 + part34 + part5)
@@ -125,8 +129,11 @@ class InfoGraphPipeline(PartitionedPipelineRecoveryABC):
             self.storage.step(),
             STD_KEYS[0],
             STD_KEYS[1],
-            [PART_KEYS[0], PART_KEYS[1], PART_KEYS[2], PART_KEYS[3]],
             PART_KEYS[4],
+            input_prev_1=PART_KEYS[0],  # style_selector
+            input_prev_2=PART_KEYS[1],  # part12_config_style
+            input_prev_3=PART_KEYS[2],  # part34_text_system
+            input_prev_4=PART_KEYS[3],  # part5_nodes
         )
 
         # Step 5: Merger - merges all 4 parts into final generated_prompt
@@ -135,13 +142,11 @@ class InfoGraphPipeline(PartitionedPipelineRecoveryABC):
             STD_KEYS[0],
             STD_KEYS[1],
             PART_KEYS[0],
-            [
-                PART_KEYS[1],  # part12_config_style
-                PART_KEYS[2],  # part34_text_system
-                PART_KEYS[3],  # part5_nodes
-                PART_KEYS[4],  # part78_final_constraints
-            ],
             PART_KEYS[5],
+            input_prev_1=PART_KEYS[1],  # part12_config_style
+            input_prev_2=PART_KEYS[2],  # part34_text_system
+            input_prev_3=PART_KEYS[3],  # part5_nodes
+            input_prev_4=PART_KEYS[4],  # part78_final_constraints
         )
 
 
@@ -160,7 +165,8 @@ def main():
         max_workers=132,
     )
     pipeline.compile()
-    pipeline.forward(partitions=100)
+    print(pipeline.op_nodes_list)
+    # pipeline.forward(partitions=100)
 
 
 if __name__ == "__main__":
