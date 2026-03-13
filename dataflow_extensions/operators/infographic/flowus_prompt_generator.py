@@ -41,11 +41,12 @@ from dataflow import get_logger
 from dataflow.utils.storage import DataFlowStorage
 from dataflow.core import OperatorABC, LLMServingABC
 
+import re
 import pandas as pd
 import json
 import random
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 
 @OPERATOR_REGISTRY.register()
@@ -111,6 +112,16 @@ class FlowUsPromptGenerator(OperatorABC):
         self._ratio_values, self._ratio_weights = self._load_aspect_ratios(
             aspect_ratios_file
         )
+
+    @staticmethod
+    def _clean_json_output(text: str) -> str:
+        """Clean LLM output, remove Markdown code block markers"""
+        if not text or not isinstance(text, str):
+            return ""
+        cleaned = re.sub(r"^```\s*json\s*\n?", "", text, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\n?```$", "", cleaned, flags=re.IGNORECASE)
+        cleaned = cleaned.strip()
+        return cleaned
 
     @staticmethod
     def get_desc(lang: str = "zh") -> str:
@@ -372,7 +383,7 @@ class FlowUsPromptGenerator(OperatorABC):
                     "aspect_ratio": aspect_ratio,
                     "template_path": template_info[0],
                     "generated_prompt": json.loads(
-                        output.removeprefix("```json").removesuffix("```")
+                        FlowUsPromptGenerator._clean_json_output(output)
                     ),
                 }
                 results.append(d)
