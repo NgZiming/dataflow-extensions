@@ -37,7 +37,7 @@ prmopt = """**输入内容：**
 
 import os
 
-from dataflow.pipeline.Pipeline import PartitionedPipelineABC
+from dataflow.pipeline.Pipeline import PartitionedPipelineRecoveryABC
 from dataflow.pipeline.plugin import S3CacheStorage
 from dataflow.utils.s3_plugin import (
     S3JsonlStorage,
@@ -54,7 +54,7 @@ from dataflow_extensions.operators.infographic.flowus_prompt_generator import (
 )
 
 
-class InfoGraphPipeline(PartitionedPipelineABC):
+class InfoGraphPipeline(PartitionedPipelineRecoveryABC):
     def __init__(
         self,
         s3_output_dir: str,
@@ -142,7 +142,7 @@ def main():
         max_workers=20,
     )
     pipeline.compile()
-    pipeline.forward(partitions=220)
+    pipeline.forward(partitions=220)  # 使用 partitions 而不是 batch_size
 
 
 if __name__ == "__main__":
