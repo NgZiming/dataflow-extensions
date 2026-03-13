@@ -371,11 +371,13 @@ class FlowUsPromptGenerator(OperatorABC):
                 d[output_key] = {
                     "aspect_ratio": aspect_ratio,
                     "template_path": template_info[0],
-                    "generated_prompt": json.loads(output),
+                    "generated_prompt": json.loads(
+                        output.removeprefix("```json").removesuffix("```")
+                    ),
                 }
                 results.append(d)
             except:
-                pass
+                self.logger.exception(f"process prompt failed, {output}")
 
         output_df = pd.DataFrame(results)
         output_file = storage.write(output_df)
