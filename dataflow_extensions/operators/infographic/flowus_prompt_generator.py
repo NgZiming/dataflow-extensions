@@ -73,7 +73,7 @@ class FlowUsPromptGenerator(OperatorABC):
         "按照下面 json 的结构，保持视觉美学和布局架构不变，以{topic}为核心主题，"
         "并围绕核心主题生成其它要填充的内容，生成也是一样的 json 格式。\n"
         "以下是参考 json 的详细内容：\n{json_content}\n"
-        "请以json格式回复，不能输出额外的内容"
+        "请以json格式回复，不能输出额外的内容。"
     )
 
     SYSTEM_PROMPT_EN_TEMPLATE = (
