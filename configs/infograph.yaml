@@ -17,8 +17,8 @@ storage:
     sk: "${S3_SK:}"
     s3_paths:
       - s3://pedia-doc-ai/wuziming/iwwc.jsonl
-    output_s3_path: "s3://pedia-doc-ai/wuziming/iwwc-flow/v0/"
-    id_key: "image" # 或者使用 "prompt" 作为唯一标识
+    output_s3_path: "s3://pedia-doc-ai/wuziming/iwwc-flow/v2/"
+    id_key: "id" # 或者使用 "prompt" 作为唯一标识
 
 # ------------------- LLM Serving 配置 -------------------
 serving:
