@@ -1,0 +1,142 @@
+# Infographic Pipeline - 信息图提示词生成
+# ==============================
+# 基于 infograph-3.py 的 YAML 配置
+# 用于根据主题和内容描述生成信息图视觉设计提示词
+
+metadata:
+  name: "infographic-pipeline"
+  version: "1.0.0"
+  description: "Infographic 提示词生成管道 - 根据主题和内容生成视觉设计提示词"
+
+# ------------------- Storage 配置 -------------------
+storage:
+  type: "S3JsonlStorage"
+  params:
+    endpoint: "${S3_EP:}"
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    s3_paths:
+      - s3://pedia-doc-ai/wuziming/iwwc.jsonl
+    output_s3_path: "s3://pedia-doc-ai/wuziming/iwwc-flow/v0/"
+    id_key: "image" # 或者使用 "prompt" 作为唯一标识
+
+# ------------------- LLM Serving 配置 -------------------
+serving:
+  qwen3_5_122b:
+    type: "APILLMServing_request"
+    params:
+      api_url: "http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions"
+      model_name: "/data/share/models/Qwen3.5-122B-A10B/"
+      max_workers: 33
+      temperature: 0.1
+      max_completion_tokens: 4096
+      chat_template_kwargs:
+        enable_thinking: false
+
+# ------------------- Operators 配置 -------------------
+operators:
+  # Step 0: Style Selector - 根据主题和内容选择并自定义风格
+  op_1:
+    type: InfographicStyleSelector
+    serving: qwen3_5_122b
+    params: {}
+    keys:
+      input:
+        input_key: "prompt" # 主题
+        content_key: "response" # 内容描述
+      output:
+        output_key: "selected_style"
+
+  # Step 1: Part 1+2 - 全局配置 + 视觉风格 (使用 style_selector 输出)
+  # 注意：InfographicPart12ConfigStyleGenerator 只接受 language 参数
+  op_2:
+    type: InfographicPart12ConfigStyleGenerator
+    serving: qwen3_5_122b
+    params:
+      language: "Simplified Chinese" # 默认语言
+    keys:
+      input:
+        input_key: "prompt"
+        content_key: "response"
+        style_key: "selected_style"
+      output:
+        output_key: "part12_config_style"
+
+  # Step 2: Part 3+4 - 文字系统 (标题艺术系统 + 内容标签系统)
+  # 注意：InfographicPart34TextSystemGenerator 只接受 language 参数
+  op_3:
+    type: InfographicPart34TextSystemGenerator
+    serving: qwen3_5_122b
+    params:
+      language: "Simplified Chinese"
+    keys:
+      input:
+        input_key: "prompt"
+        content_key: "response"
+        style_key: "selected_style"
+        config_key: "part12_config_style"
+      output:
+        output_key: "part34_text_system"
+
+  # Step 3: Part 5 - 核心内容元素节点
+  # 注意：InfographicPart5NodesGenerator 只接受 language 参数
+  op_4:
+    type: InfographicPart5NodesGenerator
+    serving: qwen3_5_122b
+    params:
+      language: "Simplified Chinese"
+    keys:
+      input:
+        input_key: "prompt"
+        content_key: "response"
+        style_key: "selected_style"
+        config_key: "part12_config_style"
+        text_key: "part34_text_system"
+      output:
+        output_key: "part5_nodes"
+
+  # Step 4: Part 7+8 - 硬约束 + 渲染参数
+  # 注意：InfographicPart78FinalConstraintsGenerator 只接受 language 参数
+  op_5:
+    type: InfographicPart78FinalConstraintsGenerator
+    serving: qwen3_5_122b
+    params:
+      language: "Simplified Chinese"
+    keys:
+      input:
+        input_key: "prompt"
+        content_key: "response"
+        style_key: "selected_style"
+        config_key: "part12_config_style"
+        text_key: "part34_text_system"
+        nodes_key: "part5_nodes"
+      output:
+        output_key: "part78_final_constraints"
+
+  # Step 5: Merger - 合并所有部分生成最终提示词
+  # 注意：InfographicPromptMerger 不接受 serving 和 params
+  op_6:
+    type: InfographicPromptMerger
+    serving: null
+    params: {}
+    keys:
+      input:
+        input_key: "prompt"
+        content_key: "response"
+        style_key: "selected_style"
+      output:
+        output_key: "generated_prompt"
+
+# ------------------- Pipeline 配置 -------------------
+pipeline:
+  type: "PartitionPipelineParallelRun"
+  steps:
+    - "op_1"
+    - "op_2"
+    - "op_3"
+    - "op_4"
+    - "op_5"
+    - "op_6"
+  execution:
+    partitions: 100
+    max_parallelism: 4
