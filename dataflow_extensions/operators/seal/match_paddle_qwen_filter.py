@@ -63,22 +63,34 @@ class SealRecMatchFilter(OperatorABC):
             qwen, paddle
         )
 
-    def run(self, storage: DataFlowStorage) -> str:
+    def run(
+        self,
+        storage: DataFlowStorage,
+        input_qwen_key: str,
+        input_paddle_key: str,
+        output_key: str = "filtered",
+    ) -> str:
         df: pd.DataFrame = storage.read("dataframe")
         rtn: list[dict] = []
 
         for x in df.to_dict(orient="records"):
-            if "texts" not in x["parsed_json"]:
+            if input_qwen_key not in x:
                 continue
+
+            try:
+                qwen_texts = x.get(input_qwen_key, {}).get("texts", [])
+            except:
+                self.logger.warning(f"invalid json {x}")
+                qwen_texts = []
 
             qwen = [
                 SealRecMatchFilter.clean_text(text.strip())
-                for text in x["parsed_json"]["texts"]
+                for text in qwen_texts
                 if text.strip()
             ]
             paddle = [
                 SealRecMatchFilter.clean_text(text.strip())
-                for text in x["paddle_output"].split("\n")
+                for text in x[input_paddle_key].split("\n")
                 if text.strip()
             ]
 
@@ -88,8 +100,9 @@ class SealRecMatchFilter(OperatorABC):
             if not SealRecMatchFilter.match_paddle_and_qwen235(paddle, qwen):
                 continue
 
-            x["paddle_output"] = paddle
-            x["parsed_json"]["texts"] = qwen
+            x[input_paddle_key] = paddle
+            x[input_qwen_key]["texts"] = qwen
+            x[output_key] = True
             rtn.append(x)
 
         filtered_df = pd.DataFrame(rtn)
