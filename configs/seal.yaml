@@ -1,0 +1,172 @@
+# Seal Pipeline - Qwen3.5 识别
+# ==============================
+# 基于 seal_pipeline_qwen_35.py 的 YAML 配置
+# 用于 seal 图像的批量识别和匹配
+
+metadata:
+  name: "seal-pipeline-qwen35"
+  version: "1.0.0"
+  description: "Seal 图像识别管道 - 使用 Qwen3.5 VLM"
+
+# ------------------- Storage 配置 -------------------
+storage:
+  type: "S3JsonlStorage"
+  params:
+    endpoint: "${S3_EP:}"
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    s3_paths:
+      - s3://pedia-doc-ai/wuziming/label-raw-0001-100w/imgs-s3.jsonl
+      - s3://pedia-doc-ai/wuziming/label-raw-0002-100w/imgs-s3.jsonl
+    output_s3_path: "s3://pedia-doc-ai/wuziming/seal-clean-flow/v5/"
+    id_key: "image"
+
+  # 媒体数据存储（用于 VLM Serving 处理 seal 图片）
+media_storage:
+  type: "S3MediaStorage"
+  params:
+    endpoint: "${S3_EP:}"
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+
+# ------------------- LLM Serving 配置 -------------------
+serving:
+  qwen3_5_122b_a10b:
+    type: "APIVLMServing_openai"
+    params:
+      api_url: "http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1"
+      model_name: "/data/share/models/Qwen3.5-122B-A10B/"
+      max_workers: 10
+      temperature: 0
+      max_completion_tokens: 2048
+  paddle_ocr_v1_5:
+    type: "APIVLMServing_openai"
+    params:
+      api_url: "http://app-e19317c555294ebeb5d42a7fcf127764.ns-devsft-3460edd0.svc.cluster.local:8000/v1"
+      model_name: "/data/share/models/PaddleOCR-VL-1.5"
+      temperature: 0
+      max_workers: 10
+      max_completion_tokens: 2048
+
+# ------------------- Operators 配置 -------------------
+operators:
+  op_1:
+    type: PromptedVQAGenerator
+    serving: qwen3_5_122b_a10b
+    params:
+      system_prompt: |
+        这是一张印章的图片，请提取出印章中的所有有效信息，并输出印章的颜色和类型。
+
+        有效信息包括：
+        1. 印章上的企业单位、政府单位、个人名称、电话号码等身份信息。
+        2. 印章用途，如：质检、认证、专用场景信息。
+        3. 印章的数字编号信息。
+        4. 印章的日期、时效信息。
+
+        有效信息不包括：
+        1. 和印章整体颜色字体不一致的文字内容，如：
+            a. 个人签名、手写的日期信息等覆盖在印章上的文字信息。
+            b. 底下的合同、正文内容和金额数字等被印章覆盖的文字信息。
+        2. 印章上的图型信息，如：五角星、三角形、国徽等。
+
+        输出要求：
+        1. 按照阅读顺序输出有效信息，不要包含任何额外的内容。
+        2. 输出有效信息的原文，不能进行任何的改动或精简。
+        3. 圆形印章按照从外层到内层的顺序进行阅读，优先输出外层内容。内层文字遵循从上倒下，从左到右的阅读顺序。
+        4. 输出格式为 json，有效信息输出到 "texts" 字段内，"texts" 字段是一个字符串列表。
+        5. 每一行有效信息为 "texts" 子段列表中的一个字符串，同一行的内容只需要用空格分开。
+        6. 如果图片中并不存在印章，请直接输出： ```json
+        {
+            "invalid": "not_seal"
+        }
+        ```
+        7. 如果图片过于模糊，无法识别，请直接输出： ```json
+        {
+            "invalid": "blur"
+        }
+        ```
+        8. 印章的颜色输出到 color 字段，可选的输出颜色有：["红色", "蓝色", "灰色或黑色", "其他颜色"]
+        9. 印章的类型输出到 type 字段，可选的输出类型有：["正圆章", "椭圆章", "方形章", "菱形章", "三角章", "其他章"]
+
+        下面是输出的一些样例，供你参考：
+        1. ```json
+        {
+            "texts": [
+                "千盛服饰广场",
+                "作废 2022-03-20 日期",
+                "合约解除专用"
+            ],
+            "color": "蓝色",
+            "type": "方形章"
+        }
+        ```
+        2. ```json
+        {
+            "texts": [
+                "乔治亚太平洋吉平（上海）贸易有限公司"
+            ],
+            "color": "灰色或黑色",
+            "type": "椭圆章"
+        }
+        ```
+        3. ```json
+        {
+            "texts": [
+                "玉环市金航阀门配件有限公司",
+                "1975510067243",
+                "发票专用章",
+                "夭揖擦"
+            ],
+            "color": "红色",
+            "type": "正圆章"
+        }
+        ```
+    keys:
+      input:
+        input_key: "image"
+      output:
+        output_key: "seal_desc_json"
+
+  op_2:
+    type: JsonParseFilter
+    serving: null
+    params: {}
+    keys:
+      input:
+        input_key: "seal_desc_json"
+      output:
+        output_key: "parsed_json"
+
+  op_3:
+    type: PromptedVQAGenerator
+    serving: paddle_ocr_v1_5
+    params:
+      system_prompt: "Seal Recognition:"
+    keys:
+      input:
+        input_key: "image"
+      output:
+        output_key: "paddle_output"
+
+  op_4:
+    type: SealRecMatchFilter
+    serving: null
+    params: {}
+    keys:
+      input:
+        input_qwen_key: "parsed_json"
+        input_paddle_key: "paddle_output"
+      output:
+        output_key: "filtered_by_SealRecMatchFilter"
+
+# ------------------- Pipeline 配置 -------------------
+pipeline:
+  type: "PartitionPipelineParallelRun"
+  steps:
+    - "op_1"
+    - "op_2"
+    - "op_3"
+    - "op_4"
+  execution:
+    partitions: 2800
+    max_parallelism: 4

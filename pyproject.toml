@@ -24,3 +24,6 @@ find = { where = ["."], include = ["dataflow_extensions*"] }
 [tool.setuptools.dynamic]
 version = {attr = "dataflow_extensions.version.__version__"}
 dependencies = {file = "requirements.txt"}
+
+[project.scripts]
+dataflow-engine = "dataflow_extensions.cli_engine:main"
