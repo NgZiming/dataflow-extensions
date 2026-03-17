@@ -4,8 +4,8 @@ DataFlow Engine CLI - 运行 YAML 配置的 Pipeline
 支持从 YAML 配置文件动态构建并执行 dataflow pipeline。
 
 用法：
-    python -m dataflow_extensions.cli_engine --config configs/my_pipeline.yaml
-    python -m dataflow_extensions.cli_engine --config configs/my_pipeline.yaml --partitions 100 --max-parallelism 4
+    dataflow-engine --config configs/my_pipeline.yaml
+    dataflow-engine --config configs/my_pipeline.yaml --partitions 100 --max-parallelism 4
 """
 
 import os
@@ -29,7 +29,7 @@ except ImportError:
 
 
 app = typer.Typer(
-    help='DataFlow Engine CLI - Run pipelines from YAML config files.',
+    help='DataFlow Engine CLI (dataflow-engine) - Run pipelines from YAML config files.',
     context_settings={'help_option_names': ['-h', '--help']},
 )
 
