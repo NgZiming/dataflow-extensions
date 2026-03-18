@@ -54,11 +54,18 @@ class JsonParseFilter(OperatorABC):
         else:
             return "JsonParseFilter"
 
-    def _validate_json_fields(self, data: dict, required_fields: list | None, field_types: dict | None, 
-                              field_values: dict | None, field_patterns: dict | None, field_ranges: dict | None) -> tuple[bool, str]:
+    def _validate_json_fields(
+        self,
+        data: dict,
+        required_fields: list | None,
+        field_types: dict | None,
+        field_values: dict | None,
+        field_patterns: dict | None,
+        field_ranges: dict | None,
+    ) -> tuple[bool, str]:
         """
         验证 JSON 字段是否符合预期。
-        
+
         Args:
             data: 解析后的 JSON 数据
             required_fields: 需要存在的字段列表
@@ -66,7 +73,7 @@ class JsonParseFilter(OperatorABC):
             field_values: 字段值精确匹配字典
             field_patterns: 字段正则匹配字典
             field_ranges: 数值范围检查字典 (min, max)
-            
+
         Returns:
             (验证是否通过，失败原因)
         """
@@ -75,41 +82,59 @@ class JsonParseFilter(OperatorABC):
             for field in required_fields:
                 if field not in data:
                     return False, f"Missing required field: {field}"
-        
+
         # 检查字段类型
         if field_types:
             for field, expected_type in field_types.items():
                 if field in data:
                     if not isinstance(data[field], expected_type):
-                        return False, f"Field '{field}' type mismatch: expected {expected_type.__name__}, got {type(data[field]).__name__}"
-        
+                        return (
+                            False,
+                            f"Field '{field}' type mismatch: expected {expected_type.__name__}, got {type(data[field]).__name__}",
+                        )
+
         # 检查字段值精确匹配
         if field_values:
             for field, expected_value in field_values.items():
                 if field in data:
                     if data[field] != expected_value:
-                        return False, f"Field '{field}' value mismatch: expected {expected_value!r}, got {data[field]!r}"
-        
+                        return (
+                            False,
+                            f"Field '{field}' value mismatch: expected {expected_value!r}, got {data[field]!r}",
+                        )
+
         # 检查字段正则匹配
         if field_patterns:
             for field, pattern in field_patterns.items():
                 if field in data:
                     value = data[field]
                     if not isinstance(value, str):
-                        return False, f"Field '{field}' pattern check requires string, got {type(value).__name__}"
+                        return (
+                            False,
+                            f"Field '{field}' pattern check requires string, got {type(value).__name__}",
+                        )
                     if not re.match(pattern, value):
-                        return False, f"Field '{field}' pattern mismatch: '{value}' does not match '{pattern}'"
-        
+                        return (
+                            False,
+                            f"Field '{field}' pattern mismatch: '{value}' does not match '{pattern}'",
+                        )
+
         # 检查数值范围
         if field_ranges:
             for field, (min_val, max_val) in field_ranges.items():
                 if field in data:
                     value = data[field]
                     if not isinstance(value, (int, float)):
-                        return False, f"Field '{field}' range check requires number, got {type(value).__name__}"
+                        return (
+                            False,
+                            f"Field '{field}' range check requires number, got {type(value).__name__}",
+                        )
                     if value < min_val or value > max_val:
-                        return False, f"Field '{field}' out of range: {value} not in [{min_val}, {max_val}]"
-        
+                        return (
+                            False,
+                            f"Field '{field}' out of range: {value} not in [{min_val}, {max_val}]",
+                        )
+
         return True, ""
 
     def run(
@@ -145,13 +170,17 @@ class JsonParseFilter(OperatorABC):
                 or not isinstance(x[input_key], str)
             ):
                 continue
-            
+
             json_string: str = x[input_key]
             # 清理可能的 markdown 代码块标记
             json_string = (
-                json_string.strip(" \n").removeprefix("```json").removesuffix("```").removeprefix("```").removesuffix("```")
+                json_string.strip(" \n")
+                .removeprefix("```json")
+                .removesuffix("```")
+                .removeprefix("```")
+                .removesuffix("```")
             )
-            
+
             # 尝试解析 JSON
             try:
                 d = json.loads(json_string)
@@ -159,44 +188,67 @@ class JsonParseFilter(OperatorABC):
                 self.logger.debug(f"Invalid JSON: {e}")
                 invalid_json_count += 1
                 continue
-            
+
             # 确保解析结果是字典
             if not isinstance(d, dict):
                 self.logger.debug(f"JSON is not an object: {type(d)}")
                 invalid_json_count += 1
                 continue
-            
+
             # 检查字段是否符合预期
-            valid, reason = self._validate_json_fields(d, required_fields, field_types, field_values, field_patterns, field_ranges)
+            valid, reason = self._validate_json_fields(
+                d,
+                required_fields,
+                field_types,
+                field_values,
+                field_patterns,
+                field_ranges,
+            )
             if not valid:
                 # 统计失败原因
                 if "Missing required field" in reason:
-                    validation_failures["missing_field"] = validation_failures.get("missing_field", 0) + 1
+                    validation_failures["missing_field"] = (
+                        validation_failures.get("missing_field", 0) + 1
+                    )
                 elif "type mismatch" in reason:
-                    validation_failures["type_mismatch"] = validation_failures.get("type_mismatch", 0) + 1
+                    validation_failures["type_mismatch"] = (
+                        validation_failures.get("type_mismatch", 0) + 1
+                    )
                 elif "value mismatch" in reason:
-                    validation_failures["value_mismatch"] = validation_failures.get("value_mismatch", 0) + 1
+                    validation_failures["value_mismatch"] = (
+                        validation_failures.get("value_mismatch", 0) + 1
+                    )
                 elif "pattern mismatch" in reason:
-                    validation_failures["pattern_mismatch"] = validation_failures.get("pattern_mismatch", 0) + 1
+                    validation_failures["pattern_mismatch"] = (
+                        validation_failures.get("pattern_mismatch", 0) + 1
+                    )
                 elif "out of range" in reason:
-                    validation_failures["range_mismatch"] = validation_failures.get("range_mismatch", 0) + 1
+                    validation_failures["range_mismatch"] = (
+                        validation_failures.get("range_mismatch", 0) + 1
+                    )
                 else:
-                    validation_failures["other"] = validation_failures.get("other", 0) + 1
-                
+                    validation_failures["other"] = (
+                        validation_failures.get("other", 0) + 1
+                    )
+
                 self.logger.debug(f"Validation failed: {reason}")
                 continue
-            
+
             # 解析和验证通过，添加到结果
             x[output_key] = d
             rtn.append(x)
 
         # 构建统计信息
-        stats_parts = [f"Total: {total_count}", f"Passed: {len(rtn)}", f"Invalid JSON: {invalid_json_count}"]
+        stats_parts = [
+            f"Total: {total_count}",
+            f"Passed: {len(rtn)}",
+            f"Invalid JSON: {invalid_json_count}",
+        ]
         for failure_type, count in validation_failures.items():
             stats_parts.append(f"{failure_type}: {count}")
-        
+
         self.logger.info(f"Filtering complete. " + ", ".join(stats_parts))
-        
+
         filtered_df = pd.DataFrame(rtn)
         storage.write(filtered_df)
         self.logger.info(
