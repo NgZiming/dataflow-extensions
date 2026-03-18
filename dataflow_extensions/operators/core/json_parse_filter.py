@@ -11,10 +11,27 @@ from dataflow.utils.storage import DataFlowStorage
 
 @OPERATOR_REGISTRY.register()
 class JsonParseFilter(OperatorABC):
+    # 支持的类型映射
+    TYPE_MAP = {
+        "str": str,
+        "string": str,
+        "int": int,
+        "integer": int,
+        "float": float,
+        "bool": bool,
+        "boolean": bool,
+        "list": list,
+        "array": list,
+        "dict": dict,
+        "object": dict,
+        "none": type(None),
+        "null": type(None),
+    }
+
     def __init__(
         self,
         required_fields: list | None = None,
-        field_types: dict | None = None,
+        field_types: dict[str, str] | None = None,
         field_values: dict | None = None,
         field_patterns: dict | None = None,
         field_ranges: dict | None = None,
@@ -24,7 +41,17 @@ class JsonParseFilter(OperatorABC):
         
         # 验证配置参数
         self.required_fields = required_fields or []
-        self.field_types = field_types or {}
+        
+        # 将字符串类型转换为实际类型
+        self.field_types = {}
+        if field_types:
+            for field, type_str in field_types.items():
+                type_str_lower = type_str.lower() if isinstance(type_str, str) else type_str
+                if type_str_lower in self.TYPE_MAP:
+                    self.field_types[field] = self.TYPE_MAP[type_str_lower]
+                else:
+                    self.logger.warning(f"Unknown type '{type_str}' for field '{field}', skipping")
+        
         self.field_values = field_values or {}
         self.field_patterns = field_patterns or {}
         self.field_ranges = field_ranges or {}
@@ -37,7 +64,8 @@ class JsonParseFilter(OperatorABC):
                 "如果解析失败或字段检查不通过，就丢弃条目。\n\n"
                 "初始化参数：\n"
                 "- required_fields：可选，需要检查的字段列表，例如 ['name', 'age']\n"
-                "- field_types：可选，字段类型检查字典，例如 {'name': str, 'age': int}\n"
+                "- field_types：可选，字段类型检查字典，类型用字符串表示，例如 {'name': 'str', 'age': 'int'}\n"
+                "  支持的类型：str, int, float, bool, list, dict, none\n"
                 "- field_values：可选，字段值检查字典，例如 {'status': 'ok', 'type': 'article'}\n"
                 "- field_patterns：可选，字段正则匹配字典，例如 {'email': r'^[\\w.-]+@[\\w.-]+\\.[a-z]{2,}$'}\n"
                 "- field_ranges：可选，数值范围检查字典，例如 {'age': (0, 150), 'score': (0, 100)}\n\n"
@@ -53,7 +81,8 @@ class JsonParseFilter(OperatorABC):
                 "Entries with invalid JSON or failed field checks are dropped.\n\n"
                 "Init parameters:\n"
                 "- required_fields: optional, list of required field names, e.g. ['name', 'age']\n"
-                "- field_types: optional, dict of field type checks, e.g. {'name': str, 'age': int}\n"
+                "- field_types: optional, dict of field type checks (as strings), e.g. {'name': 'str', 'age': 'int'}\n"
+                "  Supported types: str, int, float, bool, list, dict, none\n"
                 "- field_values: optional, dict of exact value checks, e.g. {'status': 'ok', 'type': 'article'}\n"
                 "- field_patterns: optional, dict of regex patterns, e.g. {'email': r'^[\\w.-]+@[\\w.-]+\\.[a-z]{2,}$'}\n"
                 "- field_ranges: optional, dict of numeric ranges, e.g. {'age': (0, 150), 'score': (0, 100)}\n\n"
