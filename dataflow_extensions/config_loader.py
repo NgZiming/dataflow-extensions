@@ -54,6 +54,11 @@ SERVING_REGISTRY = {
     ),
 }
 
+# Prompt 类型映射（用于 FormatStrPromptedGenerator 等）
+PROMPT_REGISTRY = {
+    "FormatStrPrompt": ("dataflow.prompts.core_text", "FormatStrPrompt"),
+}
+
 # Pipeline 类型映射（只支持 PartitionPipelineParallelRun）
 PIPELINE_REGISTRY = {
     "PartitionPipelineParallelRun": (
@@ -275,6 +280,19 @@ class ComponentFactory:
             )
 
         constructor_params = dict(config.params)
+
+        # 特殊处理 prompt_template 参数（用于 FormatStrPromptedGenerator 等）
+        if "prompt_template" in constructor_params:
+            prompt_config = constructor_params["prompt_template"]
+            if isinstance(prompt_config, dict) and "type" in prompt_config:
+                if prompt_config["type"] not in PROMPT_REGISTRY:
+                    raise ValueError(
+                        f"Unknown prompt template type: {prompt_config['type']}"
+                    )
+                module_path, class_name = PROMPT_REGISTRY[prompt_config["type"]]
+                prompt_class = ComponentFactory.import_class(module_path, class_name)
+                prompt_params = prompt_config.get("params", {})
+                constructor_params["prompt_template"] = prompt_class(**prompt_params)
 
         if config.serving:
             if config.serving not in serving_map:
