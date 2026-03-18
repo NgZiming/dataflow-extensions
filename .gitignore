@@ -16,3 +16,6 @@ dataflow_cache/
 
 dist
 build
+
+aspect_ratios.json
+flowus_json/

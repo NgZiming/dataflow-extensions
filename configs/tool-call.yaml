@@ -12,7 +12,7 @@ storage:
     sk: "${S3_SK:}"
     s3_paths:
       - s3://shared-base-data/datasets/lm2.8_base_data/en/ST-20250304-en-cc-main-2013-20-pretrain-2.8.0/CC-MAIN-2013-20-part-00000.jsonl
-    output_s3_path: "s3://wuziming/toolcall-extractor-flow/output/v0001/"
+    output_s3_path: "s3://wuziming/toolcall-extractor-flow/output/v0004/"
     id_key: "warc_record_id"
 
 serving:
@@ -21,10 +21,12 @@ serving:
     params:
       api_url: "http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions"
       model_name: "/data/share/models/Qwen3.5-122B-A10B/"
-      max_workers: 105
+      max_workers: 26
       temperature: 0.1
-      max_completion_tokens: 16384
+      max_completion_tokens: 8192
       read_timeout: 300
+      # chat_template_kwargs:
+      #   enable_thinking: false
 
 operators:
   # Step 1: 输出改为 JSON
@@ -168,5 +170,5 @@ pipeline:
     - "op_workflow_extractor"
     - "op_workflow_parser"
   execution:
-    partitions: 4300
-    max_parallelism: 1
+    partitions: 10000
+    max_parallelism: 4
