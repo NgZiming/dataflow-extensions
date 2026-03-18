@@ -12,7 +12,6 @@ storage:
     sk: "${S3_SK:}"
     s3_paths:
       - s3://shared-base-data/datasets/lm2.8_base_data/en/ST-20250304-en-cc-main-2013-20-pretrain-2.8.0/CC-MAIN-2013-20-part-00000.jsonl
-      # - s3://shared-base-data/datasets/lm2.8_base_data/en/ST-20250304-en-cc-main-2013-20-pretrain-2.8.0/
     output_s3_path: "s3://wuziming/toolcall-extractor-flow/output/v0001/"
     id_key: "warc_record_id"
 
@@ -22,13 +21,13 @@ serving:
     params:
       api_url: "http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions"
       model_name: "/data/share/models/Qwen3.5-122B-A10B/"
-      max_workers: 52
+      max_workers: 105
       temperature: 0.1
       max_completion_tokens: 16384
       read_timeout: 300
 
 operators:
-  # Step 1: 过滤 + 提取 - JSON 格式输出（带 Few-Shot）
+  # Step 1: 输出改为 JSON
   op_multistep_extractor:
     type: FormatStrPromptedGenerator
     serving: qwen3_5_122b
@@ -47,10 +46,18 @@ operators:
             # Input
             {text}
 
-            # Output Format
-            <multi_step>False</multi_step>
+            # Output Format (JSON only)
+            {{
+              "multi_step": false
+            }}
             Or:
-            <multi_step>True</multi_step><summary>xxx</summary><domain>Shopping, Sports</domain><platform>Operator</platform><task>customer_support</task>
+            {{
+              "multi_step": true,
+              "summary": "xxx",
+              "domain": "Shopping, Sports",
+              "platform": "Operator",
+              "task": "customer_support"
+            }}
           on_missing: "raise"
     keys:
       input:
@@ -78,7 +85,7 @@ operators:
       output:
         output_key: "multistep_analysis"
 
-  # Step 3: 格式提取 - 生成程序化的 API 定义和工具调用（JSON 格式输出）
+  # Step 3: 输出改为 JSON，保留你的 input_keys
   op_workflow_extractor:
     type: FormatStrPromptedGenerator
     serving: qwen3_5_122b
@@ -88,7 +95,6 @@ operators:
         type: FormatStrPrompt
         params:
           f_str_template: |
-            You are an program design expert.
             Given a workflow description in a scenario, your task is to design multiple functions to translate the execution process of this workflow into program.
 
             # Instruction
@@ -112,20 +118,30 @@ operators:
                  - The majority of tools describe functional data operations that either retrieve information from or modify the state of the environment (e.g., get_status, update_permissions)
 
             # Workflow Description
+            {multistep_analysis}
             {text}
 
-            # Output Format
-            <workflow>
-            <description>short task description</description>
-            <steps>Step1: ...\nStep2: ...</steps>
-            <execution_graph>(api_name1)->(api_name2, api_name3)->..</execution_graph>
-            <actions>[{"name":"api_name", "arguments": {"arg_name": "value", ...}}, ... (more API calls as required)]</actions>
-            <tools>[{"name":"api_name1","description":"","inputSchema":{"type":"object","properties":{"arg_name1":{"type":"","description":""},"arg_name2":{"type":"","description":""}},"required":["arg_name2"]}},{"name":"api_name2","description":"","inputSchema":{"type":"object","properties":{"arg_name1":{"type":"","description":""},"arg_name2":{"type":"","description":""}},"required":["arg_name2"]}}]</tools>
-            </workflow>
-
-            <workflow>
-            (more workflows)
-            </workflow>
+            # Output Format (JSON only)
+            {{
+              "workflows": [
+                {{
+                  "description": "short task description for workflow 1",
+                  "steps": ["Step1: ...", "Step2: ..."],
+                  "execution_graph": "(api_name1)->(api_name2, api_name3)->..",
+                  "actions": [{{"name":"api_name", "arguments": {{"arg_name": "value"}}}}],
+                  "tools": [{{"name":"api_name1","description":"","inputSchema":{{"type":"object","properties":{{"arg_name1":{{"type":"","description":""}}}}, "required":["arg_name2"]}}}}]
+                }},
+                {{
+                  "description": "short task description for workflow 2 (if multiple workflows exist)",
+                  "steps": ["Step1: ...", "Step2: ..."],
+                  "execution_graph": "(api_name1)->(api_name2)->..",
+                  "actions": [{{"name":"api_name", "arguments": {{"arg_name": "value"}}}}],
+                  "tools": [{{"name":"api_name1","description":"","inputSchema":{{"type":"object","properties":{{"arg_name1":{{"type":"","description":""}}}}, "required":["arg_name2"]}}}}]
+                }}
+                // Add more workflow objects if multiple workflows are identified
+              ]
+            }}
+            Note: The "workflows" array can contain one or multiple workflow objects depending on how many distinct workflows are found in the input.
           on_missing: "raise"
     keys:
       input:
