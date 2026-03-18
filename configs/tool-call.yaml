@@ -1,0 +1,164 @@
+# toolcall-extractor.yaml
+metadata:
+  name: "toolcall-extractor"
+  version: "1.0.0"
+  description: "从文本数据中过滤和提取多步操作/工具调用数据"
+
+storage:
+  type: "S3JsonlStorage"
+  params:
+    endpoint: "${S3_EP:}"
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    s3_paths:
+      - s3://shared-base-data/datasets/lm2.8_base_data/en/ST-20250304-en-cc-main-2013-20-pretrain-2.8.0/
+    output_s3_path: "s3://shared-base-data/toolcall-extractor/output/"
+    id_key: "warc_record_id"
+
+serving:
+  qwen3_5_122b:
+    type: "APILLMServing_request"
+    params:
+      api_url: "${LLM_API_URL:http://your-llm-server:8000/v1/chat/completions}"
+      model_name: "/data/share/models/Qwen3.5-122B-A10B/"
+      max_workers: 32
+      temperature: 0.1
+      max_completion_tokens: 8192
+
+operators:
+  # Step 1: 过滤 + 提取 - JSON 格式输出（带 Few-Shot）
+  op_multistep_extractor:
+    type: PromptedGenerator
+    serving: qwen3_5_122b
+    params:
+      system_prompt: |
+        Determine whether the following text contains multi-step operations involving the use of an APP, website, computer, or other machine (such as robot, elevator, etc).
+
+        If it contains multi-step operations, generate a JSON object with the task summary, platform, domain, and task category.
+        If it does not contain multi-step operations, return {"multi_step": false}.
+
+        # Detailed Instruction
+        1. Platform category: operator, computer, phone, machine, other
+        2. Domain category: adult, arts_and_entertainment, autos_and_vehicles, beauty_and_fitness, books_and_literature, business_and_industrial, computers_and_electronics, finance, food_and_drink, games, health, hobbies_and_leisure, home_and_garden, internet_and_telecom, jobs_and_education, law_and_government, news, online_communities, people_and_society, pets_and_animals, real_estate, science, sensitive_subjects, shopping, sports, travel_and_transportation
+        3. Task category: databases, multimedia-processing, cloud_platforms, calendar_management, cryptocurrency, location_services, communication, search, file_systems, web_scraping, ecommerce_and_retail, customer_data_platforms, developer_tools, virtualization, version_control, research_and_data, aigc, travel_and_transportation, note_taking, language_translation, rag_systems, security_and_iam, social_media, monitoring, weather_services, customer_support, blockchain, knowledge_and_memory, financial_trading, marketing, enterprise_business_intelligence, transportation_logistics, iphone_android, smart_home, education_elearning, robot_control, website_control, gaming_entertainment
+
+        # Examples
+
+        Example 1:
+        Input: "I logged into my Amazon account, searched for wireless headphones, compared prices from different sellers, and added the best one to my cart."
+        Output: {"multi_step": true, "summary": "User searched for and purchased wireless headphones on Amazon", "domain": "Shopping", "platform": "computer", "task": "ecommerce_and_retail"}
+
+        Example 2:
+        Input: "The Ten Commandment stone is a piece of history. It was there when I went to school..."
+        Output: {"multi_step": false}
+
+        Example 3:
+        Input: "First I opened the weather app, then I checked the forecast for tomorrow, and set a reminder for 7 AM."
+        Output: {"multi_step": true, "summary": "User checked weather forecast and set a reminder", "domain": "Travel and Transportation", "platform": "phone", "task": "weather_services"}
+
+        Example 4:
+        Input: "To configure the robot, connect to the control panel, navigate to settings, select calibration mode, and follow the on-screen instructions."
+        Output: {"multi_step": true, "summary": "User configured robot through control panel calibration", "domain": "Science", "platform": "machine", "task": "robot_control"}
+
+        # Output Format - JSON
+        {"multi_step": false}
+        Or:
+        {"multi_step": true, "summary": "...", "domain": "...", "platform": "...", "task": "..."}
+    keys:
+      input:
+        input_key: "text"
+      output:
+        output_key: "multistep_analysis"
+
+  # Step 2: JSON 解析 - 将字符串解析为 dict
+  op_json_parser:
+    type: JsonParseFilter
+    serving: null
+    params:
+      required_fields: ["multi_step", "summary", "domain", "platform", "task"]
+      field_types:
+        multi_step: bool
+        summary: str
+        domain: str
+        platform: str
+        task: str
+      field_values:
+        multi_step: True
+    keys:
+      input:
+        input_key: "multistep_analysis"
+      output:
+        output_key: "multistep_analysis"
+
+  # Step 3: 格式提取 - 生成程序化的 API 定义和工具调用（JSON 格式输出）
+  op_workflow_extractor:
+    type: PromptedGenerator
+    serving: qwen3_5_122b
+    params:
+      system_prompt: |
+        You are an program design expert.
+        Given a workflow description in a scenario, your task is to design multiple functions to translate the execution process of this workflow into program.
+
+        # Instruction
+        1. Extract all intermediate steps in the workflow, if the text contains multiple workflows, output them in a list.
+        2. Convert **every** step to a function and represent them as an execution graph (i.e. (login)->(search_query)->..)
+        3. Based on the execution graph, generate real API calls that populate the tools with reasonable parameters, simulating a use case of actual tool invocation steps.
+        4. Provide detailed API definitions used in the above process.
+        5. Follow the following steps to generate more complex workflows and tools:
+         - Workflow Exploration: You need to explore multiple workflows or complex constraints that may exist in the document
+         - These workflows represent the possible interaction patterns of a real user-agent.
+         - Dependencies: "X must happen before Y".
+         - Uniqueness/Limits: "Only one Admin allowed", "Name must be unique".
+         - Conditionals: "If user is X, they cannot do Y".
+         - Tool Design (Functional API Level)
+         Design a set of JSON-schema tools based on the text.
+         - The required parameters of a tool need to be carefully considered and designed, mirroring the logic of the real world. For example, viewing system data typically requires authorization authentication, and providing user ID, product ID, etc.
+         - It mimics a database structure and provides read and write tools. For example, it provides tools for querying user information, along with corresponding tools for modifying user information.
+         - Each tool's name should be short and readable, semantically clear and general, reusable (e.g., "flight_search" rather than "flight_detailed_search_for_tom_2025")
+         - Each tool should implement a single, coherent capability. It should not bundle multiple unrelated or multi-stage workflows into one tool. (e.g., create two tools "plan_trip" + "book_trip" rather than only one tool named "plan_and_book_trip")
+         - Each tool's parameters should be explicitly defined in the schema with clear types and meanings. Parameter names should be self-explanatory rather than cryptic (e.g., use "check_in_date" with type "string" and a short description, rather than a vague parameter named "d1").
+         - The majority of tools describe functional data operations that either retrieve information from or modify the state of the environment (e.g., get_status, update_permissions)
+
+        # Examples
+
+        Example 1:
+        Input: {"summary": "User searched for and purchased wireless headphones on Amazon", "domain": "Shopping", "platform": "computer", "task": "ecommerce_and_retail"}
+        Output: {"workflows": [{"description": "Search and purchase wireless headphones", "steps": ["Login to Amazon account", "Search for wireless headphones", "Compare prices from different sellers", "Add best option to cart", "Complete purchase"], "execution_graph": "(login)->(search_products)->(compare_prices)->(add_to_cart)->(checkout)", "actions": [{"name": "amazon_login", "arguments": {"username": "user@example.com", "password": "***"}}, {"name": "search_products", "arguments": {"query": "wireless headphones", "category": "electronics"}}, {"name": "compare_prices", "arguments": {"product_ids": ["B001", "B002", "B003"]}}, {"name": "add_to_cart", "arguments": {"product_id": "B002", "quantity": 1}}, {"name": "checkout", "arguments": {"payment_method": "credit_card", "shipping_address": "default"}}], "tools": [{"name": "amazon_login", "description": "Login to Amazon account", "inputSchema": {"type": "object", "properties": {"username": {"type": "string", "description": "User email address"}, "password": {"type": "string", "description": "User password"}}, "required": ["username", "password"]}}, {"name": "search_products", "description": "Search for products on Amazon", "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "Search query"}, "category": {"type": "string", "description": "Product category"}}, "required": ["query"]}}, {"name": "compare_prices", "description": "Compare prices for multiple products", "inputSchema": {"type": "object", "properties": {"product_ids": {"type": "array", "items": {"type": "string"}, "description": "List of product IDs to compare"}}, "required": ["product_ids"]}}, {"name": "add_to_cart", "description": "Add product to shopping cart", "inputSchema": {"type": "object", "properties": {"product_id": {"type": "string", "description": "Product ID"}, "quantity": {"type": "integer", "description": "Number of items"}}, "required": ["product_id", "quantity"]}}, {"name": "checkout", "description": "Complete the purchase", "inputSchema": {"type": "object", "properties": {"payment_method": {"type": "string", "description": "Payment method ID"}, "shipping_address": {"type": "string", "description": "Shipping address ID"}}, "required": ["payment_method"]}}]}]}
+
+        Example 2:
+        Input: {"summary": "User checked weather forecast and set a reminder", "domain": "Travel and Transportation", "platform": "phone", "task": "weather_services"}
+        Output: {"workflows": [{"description": "Check weather and set reminder", "steps": ["Open weather app", "Check tomorrow's forecast", "Set reminder for 7 AM"], "execution_graph": "(open_app)->(get_forecast)->(set_reminder)", "actions": [{"name": "open_weather_app", "arguments": {}}, {"name": "get_forecast", "arguments": {"date": "tomorrow", "location": "current"}}, {"name": "set_reminder", "arguments": {"time": "07:00", "message": "Weather check reminder"}}], "tools": [{"name": "open_weather_app", "description": "Open the weather application", "inputSchema": {"type": "object", "properties": {}, "required": []}}, {"name": "get_forecast", "description": "Get weather forecast for a specific date", "inputSchema": {"type": "object", "properties": {"date": {"type": "string", "description": "Date (e.g., tomorrow, 2024-01-15)"}, "location": {"type": "string", "description": "Location (current or city name)"}}, "required": ["date"]}}, {"name": "set_reminder", "description": "Set a reminder notification", "inputSchema": {"type": "object", "properties": {"time": {"type": "string", "description": "Reminder time (HH:MM format)"}, "message": {"type": "string", "description": "Reminder message"}}, "required": ["time", "message"]}}]}]}
+
+        Example 3:
+        Input: {"summary": "User configured robot through control panel calibration", "domain": "Science", "platform": "machine", "task": "robot_control"}
+        Output: {"workflows": [{"description": "Configure robot via calibration", "steps": ["Connect to control panel", "Navigate to settings", "Select calibration mode", "Follow on-screen instructions"], "execution_graph": "(connect_panel)->(navigate_settings)->(select_calibration)->(run_calibration)", "actions": [{"name": "connect_control_panel", "arguments": {"robot_id": "robot_001", "ip_address": "192.168.1.100"}}, {"name": "navigate_settings", "arguments": {"menu_path": ["system", "calibration"]}}, {"name": "select_calibration_mode", "arguments": {"mode": "full_calibration"}}, {"name": "run_calibration", "arguments": {"confirm": true}}], "tools": [{"name": "connect_control_panel", "description": "Connect to robot control panel", "inputSchema": {"type": "object", "properties": {"robot_id": {"type": "string", "description": "Robot identifier"}, "ip_address": {"type": "string", "description": "Control panel IP address"}}, "required": ["robot_id", "ip_address"]}}, {"name": "navigate_settings", "description": "Navigate to settings menu", "inputSchema": {"type": "object", "properties": {"menu_path": {"type": "array", "items": {"type": "string"}, "description": "Navigation path"}}, "required": ["menu_path"]}}, {"name": "select_calibration_mode", "description": "Select calibration mode", "inputSchema": {"type": "object", "properties": {"mode": {"type": "string", "description": "Calibration mode (quick/full/custom)"}}, "required": ["mode"]}}, {"name": "run_calibration", "description": "Execute calibration process", "inputSchema": {"type": "object", "properties": {"confirm": {"type": "boolean", "description": "Confirm to start calibration"}}, "required": ["confirm"]}}]}]}
+
+        # Output Format - JSON
+        {"workflows": [{"description": "...", "steps": ["Step1", "Step2", ...], "execution_graph": "(api1)->(api2)->...", "actions": [{"name": "...", "arguments": {...}}], "tools": [{"name": "...", "description": "...", "inputSchema": {...}}]}]}
+    keys:
+      input:
+        input_key: "multistep_analysis"
+      output:
+        output_key: "workflow"
+
+  # Step 4: JSON 解析 - 解析 workflow 输出
+  op_workflow_parser:
+    type: JsonParseFilter
+    serving: null
+    params: {}
+    keys:
+      input:
+        input_key: "workflow"
+      output:
+        output_key: "workflow"
+
+pipeline:
+  type: "SequentialPipeline"
+  steps:
+    - "op_multistep_extractor"
+    - "op_json_parser"
+    - "op_workflow_extractor"
+    - "op_workflow_parser"
+  execution:
+    partitions: 100
+    max_parallelism: 4
