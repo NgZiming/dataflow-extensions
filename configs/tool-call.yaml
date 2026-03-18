@@ -118,7 +118,6 @@ operators:
                  - The majority of tools describe functional data operations that either retrieve information from or modify the state of the environment (e.g., get_status, update_permissions)
 
             # Workflow Description
-            {multistep_analysis}
             {text}
 
             # Output Format (JSON only)
