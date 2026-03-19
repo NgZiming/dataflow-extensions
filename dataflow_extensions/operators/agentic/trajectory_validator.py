@@ -118,6 +118,9 @@ class TrajectoryRuleValidator(OperatorABC):
         self.include_suggestions = (output_config or {}).get(
             "include_suggestions", False
         )
+        self.drop_failed_entries = (output_config or {}).get(
+            "drop_failed_entries", True
+        )
 
     @staticmethod
     def get_desc(lang: str = "zh"):
@@ -485,6 +488,9 @@ class TrajectoryRuleValidator(OperatorABC):
 
             if is_valid:
                 rtn.append(x)
+            elif not self.drop_failed_entries:
+                # 如果配置为不丢弃失败条目，也加入输出（带 is_valid=False 标记）
+                rtn.append(x)
 
         # 构建统计信息
         stats_parts = [
@@ -495,6 +501,8 @@ class TrajectoryRuleValidator(OperatorABC):
         for failure_type, count in validation_failures.items():
             stats_parts.append(f"{failure_type}: {count}")
 
+        if self.drop_failed_entries:
+            stats_parts.append(f"Dropped: {total_count - len(rtn)}")
         self.logger.info(f"Validation complete. " + ", ".join(stats_parts))
 
         filtered_df = pd.DataFrame(rtn)
