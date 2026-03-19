@@ -418,81 +418,80 @@ class TrajectoryRuleValidator(OperatorABC):
         for x in df.to_dict(orient="records"):
             try:
                 # 检查输入字段是否存在
-            if (
-                self.candidate_tools_key not in x
-                or self.trajectory_key not in x
-                or x[self.candidate_tools_key] is None
-                or x[self.trajectory_key] is None
-            ):
-                continue
+                if (
+                    self.candidate_tools_key not in x
+                    or self.trajectory_key not in x
+                    or x[self.candidate_tools_key] is None
+                    or x[self.trajectory_key] is None
+                ):
+                    continue
 
-            # 解析工具定义
-            try:
-                if isinstance(x[self.candidate_tools_key], str):
-                    tools = json.loads(x[self.candidate_tools_key])
-                else:
-                    tools = x[self.candidate_tools_key]
-            except (json.JSONDecodeError, TypeError):
-                continue
+                # 解析工具定义
+                try:
+                    if isinstance(x[self.candidate_tools_key], str):
+                        tools = json.loads(x[self.candidate_tools_key])
+                    else:
+                        tools = x[self.candidate_tools_key]
+                except (json.JSONDecodeError, TypeError):
+                    continue
 
-            # 解析轨迹
-            try:
-                if isinstance(x[self.trajectory_key], str):
-                    trajectory = json.loads(x[self.trajectory_key])
-                else:
-                    trajectory = x[self.trajectory_key]
-            except (json.JSONDecodeError, TypeError):
-                continue
+                # 解析轨迹
+                try:
+                    if isinstance(x[self.trajectory_key], str):
+                        trajectory = json.loads(x[self.trajectory_key])
+                    else:
+                        trajectory = x[self.trajectory_key]
+                except (json.JSONDecodeError, TypeError):
+                    continue
 
-            trajectory = trajectory[self.trajectory_key]
-            # 确保是列表
-            if not isinstance(trajectory, list):
-                continue
-            if not isinstance(tools, list):
-                continue
+                trajectory = trajectory[self.trajectory_key]
+                # 确保是列表
+                if not isinstance(trajectory, list):
+                    continue
+                if not isinstance(tools, list):
+                    continue
 
-            # 执行验证
-            all_errors = []
-            tools_valid = self._validate_tool_definitions(tools, all_errors)
+                # 执行验证
+                all_errors = []
+                tools_valid = self._validate_tool_definitions(tools, all_errors)
 
-            # 构建工具集合和 schema 映射
-            tool_set = {t.get("name", "") for t in tools}
-            tool_schemas = {t.get("name", ""): t for t in tools}
+                # 构建工具集合和 schema 映射
+                tool_set = {t.get("name", "") for t in tools}
+                tool_schemas = {t.get("name", ""): t for t in tools}
 
-            calls_valid = self._validate_tool_calls(
-                trajectory, tool_set, tool_schemas, all_errors
-            )
-            format_valid = self._validate_dialogue_format(trajectory, all_errors)
+                calls_valid = self._validate_tool_calls(
+                    trajectory, tool_set, tool_schemas, all_errors
+                )
+                format_valid = self._validate_dialogue_format(trajectory, all_errors)
 
-            is_valid = tools_valid and calls_valid and format_valid
+                is_valid = tools_valid and calls_valid and format_valid
 
-            # 统计失败原因
-            if not is_valid:
-                for error in all_errors:
-                    error_type = error.get("type", "other")
-                    validation_failures[error_type] = (
-                        validation_failures.get(error_type, 0) + 1
-                    )
+                # 统计失败原因
+                if not is_valid:
+                    for error in all_errors:
+                        error_type = error.get("type", "other")
+                        validation_failures[error_type] = (
+                            validation_failures.get(error_type, 0) + 1
+                        )
 
-            # 构建输出
-            output = {
-                "is_valid": is_valid,
-                "tools_validated": tools_valid,
-                "tool_calls_validated": calls_valid,
-                "format_validated": format_valid,
-            }
+                # 构建输出
+                output = {
+                    "is_valid": is_valid,
+                    "tools_validated": tools_valid,
+                    "tool_calls_validated": calls_valid,
+                    "format_validated": format_valid,
+                }
 
-            if self.include_error_details and all_errors:
-                output["errors"] = all_errors
+                if self.include_error_details and all_errors:
+                    output["errors"] = all_errors
 
-            x[self.output_key] = output
+                x[self.output_key] = output
 
-            if is_valid:
-                rtn.append(x)
-            elif not self.drop_failed_entries:
-                # 如果配置为不丢弃失败条目，也加入输出（带 is_valid=False 标记）
-                rtn.append(x)
-
+                if is_valid:
+                    rtn.append(x)
+                elif not self.drop_failed_entries:
+                    # 如果配置为不丢弃失败条目，也加入输出（带 is_valid=False 标记）
+                    rtn.append(x)
             except Exception as e:
                 self.logger.warning(f"Skipping entry due to exception: {e}")
                 continue
