@@ -223,12 +223,26 @@ class TrajectoryRuleValidator(OperatorABC):
                 if "properties" in schema:
                     for param_name, param_def in schema["properties"].items():
                         if "type" in param_def:
-                            if param_def["type"] not in self.valid_param_types:
+                            param_type = param_def["type"]
+                            # 处理 type 可能是数组的情况（如 ["string", "null"] 表示可选字段）
+                            if isinstance(param_type, list):
+                                # 数组形式：检查所有类型是否都有效
+                                for t in param_type:
+                                    if t not in self.valid_param_types:
+                                        errors.append(
+                                            {
+                                                "type": "tool_definition_error",
+                                                "location": f"tool_{idx}_param_{param_name}",
+                                                "message": f"Invalid parameter type '{t}' for '{param_name}'",
+                                            }
+                                        )
+                                        all_valid = False
+                            elif param_type not in self.valid_param_types:
                                 errors.append(
                                     {
                                         "type": "tool_definition_error",
                                         "location": f"tool_{idx}_param_{param_name}",
-                                        "message": f"Invalid parameter type '{param_def['type']}' for '{param_name}'",
+                                        "message": f"Invalid parameter type '{param_type}' for '{param_name}'",
                                     }
                                 )
                                 all_valid = False
