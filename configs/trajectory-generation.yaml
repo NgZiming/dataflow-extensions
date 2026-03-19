@@ -489,6 +489,34 @@ operators:
       output:
         output_key: "hallucination_score"
 
+  # Stage 7.5: 字段过滤 - 只保留需要的字段
+  op_field_extractor:
+    type: NestExtractOperator
+    serving: null
+    params:
+      remove_all_keys: true
+    keys:
+      input:
+        input_warc_record_id_key: "warc_record_id"
+        input_candidate_tools_key: "candidate_tools"
+        input_current_task_key: "current_task"
+        input_text_key: "text"
+        input_language_key: "language"
+        input_url_key: "url"
+        input_multistep_analysis_key: "multistep_analysis"
+        input_refined_trajectory_key: "refined_trajectory"
+        input_hallucination_score_key: "hallucination_score"
+      output:
+        output_warc_record_id_key: "warc_record_id"
+        output_candidate_tools_key: "candidate_tools"
+        output_current_task_key: "current_task"
+        output_text_key: "text"
+        output_language_key: "language"
+        output_url_key: "url"
+        output_multistep_analysis_key: "multistep_analysis"
+        output_refined_trajectory_key: "refined_trajectory"
+        output_hallucination_score_key: "hallucination_score"
+
 pipeline:
   type: "PartitionPipelineParallelRun"
   steps:
@@ -500,6 +528,7 @@ pipeline:
     - "op_trajectory_validator"
     - "op_hallucination_checker"
     - "op_hallucination_parser"
+    - "op_field_extractor"
   execution:
     partitions: 500
     max_parallelism: 1

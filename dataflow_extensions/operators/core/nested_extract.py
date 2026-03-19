@@ -105,62 +105,12 @@ class NestExtractOperator(OperatorABC):
         logger: 日志记录器
     """
 
-    def __init__(self, **kwargs):
+    def __init__(self):
         """
         初始化嵌套提取算子。
-
-        解析配置参数，构建输入输出列映射关系。
-
-        Args:
-            **kwargs: 配置参数，支持以下格式：
-                - input_<name>_key: 输入列名
-                - output_<name>_key: 对应的输出列名
-
-        Example:
-            >>> op = NestExtractOperator(
-            ...     input_data_key="json_column",
-            ...     output_name_key="name",
-            ...     output_email_key="email"
-            ... )
-            # 创建映射：{"json_column": "name", "json_column": "email"}
-            # 注意：实际逻辑中同名会覆盖，建议使用不同的 input_*_key
         """
         self.logger = get_logger()
         self.logger.info("Initializing NestExtractOperator")
-
-        self.keys_map: dict[str, str] = {}
-
-        # 解析输入列配置
-        input_keys = {}
-        for key, value in kwargs.items():
-            if key.startswith("input_") and key.endswith("_key"):
-                name = key[6:-4]  # 提取中间的 name 部分
-                input_keys[name] = value
-                self.logger.debug(f"Registered input key: {name} -> {value}")
-
-        # 解析输出列配置
-        output_keys = {}
-        for key, value in kwargs.items():
-            if key.startswith("output_") and key.endswith("_key"):
-                name = key[7:-4]  # 提取中间的 name 部分
-                output_keys[name] = value
-                self.logger.debug(f"Registered output key: {name} -> {value}")
-
-        # 构建输入到输出的映射
-        # 注意：当前实现中，同一个输入列可以映射到多个输出列
-        # 但 keys_map 是 dict，后面的会覆盖前面的
-        # 建议每个输入列使用独立的映射组
-        for name, input_key in input_keys.items():
-            if name in output_keys:
-                output_key = output_keys[name]
-                self.keys_map[input_key] = output_key
-                self.logger.info(f"Created mapping: {input_key} -> {output_key}")
-            else:
-                self.logger.warning(f"No output key found for input '{name}', skipping")
-
-        self.logger.info(
-            f"NestExtractOperator initialized with {len(self.keys_map)} mappings"
-        )
 
     @staticmethod
     def get_desc(lang: str = "zh") -> str:
@@ -188,7 +138,7 @@ class NestExtractOperator(OperatorABC):
             else "Extract fields from JSON columns to flat output columns using dot/array paths"
         )
 
-    def run(self, storage: DataFlowStorage, remove_all_keys: bool = False):
+    def run(self, storage: DataFlowStorage, remove_all_keys: bool = False, **kwargs):
         """
         执行嵌套 JSON 提取操作。
 
@@ -214,6 +164,38 @@ class NestExtractOperator(OperatorABC):
             >>> print(result.columns)  # Index(['json_col', 'name'], dtype='object')
         """
         self.logger.info("Starting NestExtractOperator execution")
+
+        # 解析输入输出列映射（从 kwargs 中）
+        keys_map: dict[str, str] = {}
+
+        # 解析输入列配置
+        input_keys = {}
+        for key, value in kwargs.items():
+            if key.startswith("input_") and key.endswith("_key"):
+                name = key[6:-4]  # 提取中间的 name 部分
+                input_keys[name] = value
+                self.logger.debug(f"Registered input key: {name} -> {value}")
+
+        # 解析输出列配置
+        output_keys = {}
+        for key, value in kwargs.items():
+            if key.startswith("output_") and key.endswith("_key"):
+                name = key[7:-4]  # 提取中间的 name 部分
+                output_keys[name] = value
+                self.logger.debug(f"Registered output key: {name} -> {value}")
+
+        # 构建输入到输出的映射
+        for name, input_key in input_keys.items():
+            if name in output_keys:
+                output_key = output_keys[name]
+                keys_map[input_key] = output_key
+                self.logger.info(f"Created mapping: {input_key} -> {output_key}")
+            else:
+                self.logger.warning(f"No output key found for input '{name}', skipping")
+
+        self.logger.info(
+            f"NestExtractOperator initialized with {len(keys_map)} mappings"
+        )
 
         # 读取输入数据
         self.logger.debug("Reading DataFrame from storage")
@@ -248,7 +230,7 @@ class NestExtractOperator(OperatorABC):
 
                 # 执行提取操作
                 has_none = False
-                for input_key, output_key in self.keys_map.items():
+                for input_key, output_key in keys_map.items():
                     extracted_value = get_nested_value(row, input_key)
 
                     # 如果提取值为 None，标记该行需要丢弃
