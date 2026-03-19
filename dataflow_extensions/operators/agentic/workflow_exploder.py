@@ -31,14 +31,14 @@ class WorkflowExploder(OperatorABC):
     主要功能：
     1. 读取输入数据中的 workflow 数组字段
     2. 对每个 workflow 生成独立的一行数据
-    3. 在 warc_record_id 后追加 workflow 索引（如 id_0, id_1），保证唯一性
+    3. 在 input_id_key 后追加 workflow 索引（如 id_0, id_1），保证唯一性
     4. 提取每个 workflow 的 tools 列表到独立字段（output_tools_key）
     5. 在 workflow 字段中移除 tools，避免数据重复
 
     数据转换示例：
         输入：
         {
-            "warc_record_id": "sample_001",
+            "input_id_key": "sample_001",
             "workflow": {
                 "workflows": [
                     {"tools": [tool1, tool2], "description": "Workflow A"},
@@ -50,13 +50,13 @@ class WorkflowExploder(OperatorABC):
 
         输出（2 行）：
         {
-            "warc_record_id": "sample_001_0",
+            "input_id_key": "sample_001_0",
             "current_task": {"description": "Workflow A"},  # tools 已移除
             "candidate_tools": [tool1, tool2],
             "text": "任务描述..."
         }
         {
-            "warc_record_id": "sample_001_1",
+            "input_id_key": "sample_001_1",
             "current_task": {"description": "Workflow B"},
             "candidate_tools": [tool3],
             "text": "任务描述..."
@@ -91,7 +91,7 @@ class WorkflowExploder(OperatorABC):
                 "功能说明：\n"
                 "1. 读取输入数据中的 workflow 数组\n"
                 "2. 对每个 workflow 生成独立的一行\n"
-                "3. 在 warc_record_id 后追加 workflow 索引，保证唯一性\n"
+                "3. 在 input_id_key 后追加 workflow 索引，保证唯一性\n"
                 "4. 提取每个 workflow 的 tools 列表到独立字段\n"
                 "5. workflow 字段中移除 tools，避免数据重复\n\n"
                 "运行参数：\n"
@@ -99,7 +99,7 @@ class WorkflowExploder(OperatorABC):
                 "- output_workflow_key: 输出 workflow 的字段名（默认 'current_task'）\n"
                 "- output_tools_key: 输出 tools 的字段名（默认 'candidate_tools'）\n\n"
                 "数据示例：\n"
-                "输入：{warc_record_id: 'id1', workflow: {workflows: [{tools: [...], description: '...'}]}}\n"
+                "输入：{input_id_key: 'id1', workflow: {workflows: [{tools: [...], description: '...'}]}}\n"
                 "输出：N 行（N = workflows 数量），每行包含独立的 workflow 和 tools"
             )
         elif lang == "en":
@@ -108,7 +108,7 @@ class WorkflowExploder(OperatorABC):
                 "Features:\n"
                 "1. Reads workflow array from input data\n"
                 "2. Generates one row per workflow\n"
-                "3. Appends workflow index to warc_record_id for uniqueness\n"
+                "3. Appends workflow index to input_id_key for uniqueness\n"
                 "4. Extracts tools list to a separate field\n"
                 "5. Removes tools from workflow field to avoid duplication\n\n"
                 "Run Parameters:\n"
@@ -116,49 +116,11 @@ class WorkflowExploder(OperatorABC):
                 "- output_workflow_key: Output workflow field (default: 'current_task')\n"
                 "- output_tools_key: Output tools field (default: 'candidate_tools')\n\n"
                 "Example:\n"
-                "Input: {warc_record_id: 'id1', workflow: {workflows: [{tools: [...], description: '...'}]}}\n"
+                "Input: {input_id_key: 'id1', workflow: {workflows: [{tools: [...], description: '...'}]}}\n"
                 "Output: N rows (N = number of workflows), each with separate workflow and tools"
             )
         else:
             return "Explodes workflow arrays into individual rows with extracted tools."
-
-    def _get_nested_field(self, obj: Any, path: str) -> Any:
-        """
-        从嵌套对象中获取字段值，支持点号路径。
-
-        Args:
-            obj: 输入对象（dict 或 list）
-            path: 字段路径，如 "workflow.workflows" 或 "data.items.0"
-
-        Returns:
-            字段值，如果路径不存在则返回 None
-
-        示例：
-            >>> obj = {"a": {"b": [1, 2, 3]}}
-            >>> _get_nested_field(obj, "a.b.1")
-            2
-        """
-        if not path:
-            return obj
-
-        keys = path.split(".")
-        value = obj
-
-        for key in keys:
-            if value is None:
-                return None
-            if isinstance(value, dict) and key in value:
-                value = value[key]
-            elif isinstance(value, list) and key.isdigit():
-                idx = int(key)
-                if 0 <= idx < len(value):
-                    value = value[idx]
-                else:
-                    return None
-            else:
-                return None
-
-        return value
 
     def _remove_field_from_dict(self, obj: Any, field_to_remove: str) -> Any:
         """
@@ -191,6 +153,7 @@ class WorkflowExploder(OperatorABC):
     def run(
         self,
         storage: DataFlowStorage,
+        input_id_key: str = "warc_record_id",
         input_workflows_key: str = "workflow",
         output_workflow_key: str = "current_task",
         output_tools_key: str = "candidate_tools",
@@ -243,7 +206,7 @@ class WorkflowExploder(OperatorABC):
 
         for idx, row in enumerate(df.to_dict("records")):
             # 获取 workflow 数组
-            workflows = row.get(input_workflows_key)
+            workflows = row.get(input_workflows_key, {}).get("workflows", [])
 
             # 验证 workflow 数组有效性
             if workflows is None or not isinstance(workflows, list):
@@ -259,7 +222,7 @@ class WorkflowExploder(OperatorABC):
                 continue
 
             # 获取原始 ID，用于生成唯一 ID
-            original_id = row.get("warc_record_id", f"unknown_{idx}")
+            original_id = row[input_id_key]
 
             # 对每个 workflow 生成独立的一行
             for wf_index, workflow in enumerate(workflows):
@@ -267,7 +230,7 @@ class WorkflowExploder(OperatorABC):
 
                 # 生成唯一 ID：original_id + "_" + workflow 索引
                 new_id = f"{original_id}_{wf_index}"
-                new_row["warc_record_id"] = new_id
+                new_row[input_id_key] = new_id
 
                 # 提取 tools 列表
                 tools = workflow.get("tools", []) if isinstance(workflow, dict) else []
@@ -275,7 +238,9 @@ class WorkflowExploder(OperatorABC):
 
                 # 从 workflow 中移除 tools 字段，避免数据重复
                 if isinstance(workflow, dict):
-                    workflow_without_tools = self._remove_field_from_dict(workflow, "tools")
+                    workflow_without_tools = self._remove_field_from_dict(
+                        workflow, "tools"
+                    )
                 else:
                     workflow_without_tools = workflow
                 new_row[output_workflow_key] = workflow_without_tools
