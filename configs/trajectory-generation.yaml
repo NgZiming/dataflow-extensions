@@ -12,7 +12,7 @@ storage:
     sk: "${S3_SK:}"
     s3_paths:
       - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/
-    output_s3_path: "s3://pedia-doc-ai/wuziming/trajectory-generation-flow/v0006/"
+    output_s3_path: "s3://pedia-doc-ai/wuziming/trajectory-generation-flow/v0008/"
     id_key: "warc_record_id"
 
 serving:
@@ -483,6 +483,10 @@ operators:
         R1: int
         R2: int
         R3: int
+      field_values:
+        R1: 1
+        R2: 1
+        R3: 1
     keys:
       input:
         input_key: "hallucination_score"
