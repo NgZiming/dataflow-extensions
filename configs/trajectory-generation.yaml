@@ -12,7 +12,7 @@ storage:
     sk: "${S3_SK:}"
     s3_paths:
       - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/
-    output_s3_path: "s3://pedia-doc-ai/wuziming/trajectory-generation-flow/v0004/"
+    output_s3_path: "s3://pedia-doc-ai/wuziming/trajectory-generation-flow/v0006/"
     id_key: "warc_record_id"
 
 serving:
