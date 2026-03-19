@@ -354,7 +354,7 @@ class TrajectoryRuleValidator(OperatorABC):
             if value is None and "null" in expected_type:
                 return True
             return False  # 不符合任何预期类型
-        
+
         # 字符串形式的类型检查
         if expected_type not in self.TYPE_MAP:
             return True  # 未知类型，跳过检查
@@ -427,24 +427,12 @@ class TrajectoryRuleValidator(OperatorABC):
                     continue
 
                 # 解析工具定义
-                try:
-                    if isinstance(x[self.candidate_tools_key], str):
-                        tools = json.loads(x[self.candidate_tools_key])
-                    else:
-                        tools = x[self.candidate_tools_key]
-                except (json.JSONDecodeError, TypeError):
-                    continue
+                tools = x[self.candidate_tools_key]
 
                 # 解析轨迹
-                try:
-                    if isinstance(x[self.trajectory_key], str):
-                        trajectory = json.loads(x[self.trajectory_key])
-                    else:
-                        trajectory = x[self.trajectory_key]
-                except (json.JSONDecodeError, TypeError):
-                    continue
-
+                trajectory = x[self.trajectory_key]
                 trajectory = trajectory[self.trajectory_key]
+
                 # 确保是列表
                 if not isinstance(trajectory, list):
                     continue
@@ -487,10 +475,8 @@ class TrajectoryRuleValidator(OperatorABC):
 
                 x[self.output_key] = output
 
-                if is_valid:
-                    rtn.append(x)
-                elif not self.drop_failed_entries:
-                    # 如果配置为不丢弃失败条目，也加入输出（带 is_valid=False 标记）
+                # 如果配置为不丢弃失败条目，也加入输出（带 is_valid=False 标记）
+                if is_valid or not self.drop_failed_entries:
                     rtn.append(x)
             except Exception as e:
                 self.logger.warning(f"Skipping entry due to exception: {e}")
