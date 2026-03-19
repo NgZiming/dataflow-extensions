@@ -301,6 +301,47 @@ operators:
 
             Output ONLY a valid JSON object. No markdown, no explanations, no additional text.
             All string values must be properly escaped (newlines as \\n, quotes as \\", etc.)
+
+            ## CRITICAL: Turn Order Rules (MUST FOLLOW STRICTLY)
+            The conversation MUST follow this exact turn order. Any deviation will cause validation failure:
+
+            ✅ VALID Transitions (ONLY these 5 are allowed):
+            | From        | To          | Description                                    |
+            |-------------|-------------|------------------------------------------------|
+            | system      | user        | System prompt must be the FIRST message        |
+            | user        | assistant   | User message must be followed by assistant     |
+            | assistant   | tool        | Assistant with tool_call must be followed by tool response |
+            | assistant   | user        | Assistant without tool_call must be followed by user |
+            | tool        | assistant   | Tool response must be followed by assistant    |
+
+            ❌ INVALID Transitions (NEVER use these):
+            | From        | To          | Why it's wrong                                 |
+            |-------------|-------------|------------------------------------------------|
+            | tool        | user        | Tool response CANNOT be followed by user! Must have assistant first |
+            | tool        | tool        | Tool responses CANNOT be consecutive!          |
+            | assistant   | assistant   | Assistant messages CANNOT be consecutive!      |
+            | user        | user        | User messages CANNOT be consecutive!           |
+            | system      | system      | System can only appear ONCE at the beginning   |
+            | system      | tool        | System can only be followed by user            |
+            | system      | assistant   | System can only be followed by user            |
+            | user        | system      | System can only appear at the beginning        |
+            | user        | tool        | User must be followed by assistant, not tool   |
+            | assistant   | system      | System can only appear at the beginning        |
+            | tool        | system      | System can only appear at the beginning        |
+
+            ⚠️ COMMON MISTAKES TO AVOID:
+            1. After a tool response, ALWAYS have an assistant message that processes the result BEFORE the user speaks again
+            2. If you need multiple tool calls, each tool response must be followed by an assistant message
+            3. Never skip the assistant's turn to process tool results
+            4. System prompt appears ONLY once at position 0
+
+            Example of CORRECT turn order:
+            [0] system -> [1] user -> [2] assistant(tool_call) -> [3] tool -> [4] assistant -> [5] user -> [6] assistant -> ...
+
+            Example of INCORRECT turn order (DO NOT DO THIS):
+            [0] system -> [1] user -> [2] assistant(tool_call) -> [3] tool -> [4] user ❌ (missing assistant!)
+            [0] system -> [1] user -> [2] assistant -> [3] assistant ❌ (consecutive assistant!)
+            [0] system -> [1] user -> [2] assistant(tool_call) -> [3] tool -> [4] tool ❌ (consecutive tool!)
           on_missing: "raise"
     keys:
       input:
@@ -351,23 +392,23 @@ operators:
         first_message_must_be_system: true
         validate_turn_order: true
         valid_transitions:
-          - ["system", "user"]  # system 必须是第一条消息，之后只能跟 user
-          - ["user", "assistant"]  # user 消息后必须跟 assistant
-          - ["assistant", "tool"]  # assistant 有 tool_call 后跟 tool
-          - ["tool", "assistant"]  # tool 结果后必须跟 assistant
-          - ["assistant", "user"]  # assistant 无 tool_call 后跟 user
+          - ["system", "user"] # system 必须是第一条消息，之后只能跟 user
+          - ["user", "assistant"] # user 消息后必须跟 assistant
+          - ["assistant", "tool"] # assistant 有 tool_call 后跟 tool
+          - ["tool", "assistant"] # tool 结果后必须跟 assistant
+          - ["assistant", "user"] # assistant 无 tool_call 后跟 user
         invalid_transitions:
-          - ["tool", "user"]  # 论文明确禁止：Tool result cannot followed by user message
-          - ["assistant", "assistant"]  # assistant 后不能直接跟另一个 assistant
-          - ["user", "user"]  # user 后不能直接跟另一个 user
-          - ["system", "system"]  # system 后只能跟 user
-          - ["system", "tool"]  # system 后只能跟 user
-          - ["system", "assistant"]  # system 后只能跟 user
-          - ["user", "system"]  # system 只能作为第一条消息
-          - ["user", "tool"]  # user 后必须是 assistant
-          - ["assistant", "system"]  # system 只能作为第一条消息
-          - ["tool", "system"]  # system 只能作为第一条消息
-          - ["tool", "tool"]  # tool 后必须是 assistant
+          - ["tool", "user"] # 论文明确禁止：Tool result cannot followed by user message
+          - ["assistant", "assistant"] # assistant 后不能直接跟另一个 assistant
+          - ["user", "user"] # user 后不能直接跟另一个 user
+          - ["system", "system"] # system 后只能跟 user
+          - ["system", "tool"] # system 后只能跟 user
+          - ["system", "assistant"] # system 后只能跟 user
+          - ["user", "system"] # system 只能作为第一条消息
+          - ["user", "tool"] # user 后必须是 assistant
+          - ["assistant", "system"] # system 只能作为第一条消息
+          - ["tool", "system"] # system 只能作为第一条消息
+          - ["tool", "tool"] # tool 后必须是 assistant
       # 输出配置
       output_config:
         include_error_details: true
