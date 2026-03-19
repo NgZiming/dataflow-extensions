@@ -105,12 +105,13 @@ class NestExtractOperator(OperatorABC):
         logger: 日志记录器
     """
 
-    def __init__(self):
+    def __init__(self, remove_all_keys: bool = False):
         """
         初始化嵌套提取算子。
         """
         self.logger = get_logger()
         self.logger.info("Initializing NestExtractOperator")
+        self.remove_all_keys = remove_all_keys
 
     @staticmethod
     def get_desc(lang: str = "zh") -> str:
@@ -138,7 +139,7 @@ class NestExtractOperator(OperatorABC):
             else "Extract fields from JSON columns to flat output columns using dot/array paths"
         )
 
-    def run(self, storage: DataFlowStorage, remove_all_keys: bool = False, **kwargs):
+    def run(self, storage: DataFlowStorage, **kwargs):
         """
         执行嵌套 JSON 提取操作。
 
@@ -217,7 +218,7 @@ class NestExtractOperator(OperatorABC):
         for row_idx, row in enumerate(rows):
             try:
                 # 初始化新行
-                if remove_all_keys:
+                if self.remove_all_keys:
                     new_row = {}
                     self.logger.debug(
                         f"Row {row_idx}: remove_all_keys=True, starting with empty row"
