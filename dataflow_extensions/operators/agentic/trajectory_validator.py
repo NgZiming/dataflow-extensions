@@ -337,8 +337,22 @@ class TrajectoryRuleValidator(OperatorABC):
 
         return all_valid
 
-    def _check_param_type(self, value: Any, expected_type: str) -> bool:
+    def _check_param_type(self, value: Any, expected_type: str | list) -> bool:
         """检查参数值是否符合预期类型。"""
+        # 处理 type 可能是数组的情况（JSON Schema 允许 ["string", "null"] 表示可选字段）
+        if isinstance(expected_type, list):
+            # 数组形式：只要值符合其中一种类型就算有效
+            for t in expected_type:
+                if t in self.TYPE_MAP:
+                    expected_python_type = self.TYPE_MAP[t]
+                    if isinstance(value, expected_python_type):
+                        return True
+            # 如果 value 是 None，检查是否允许 null 类型
+            if value is None and "null" in expected_type:
+                return True
+            return False  # 不符合任何预期类型
+        
+        # 字符串形式的类型检查
         if expected_type not in self.TYPE_MAP:
             return True  # 未知类型，跳过检查
 
