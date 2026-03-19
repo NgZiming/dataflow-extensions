@@ -11,8 +11,9 @@ storage:
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
     s3_paths:
-      - s3://shared-base-data/datasets/lm2.8_base_data/en/ST-20250304-en-cc-main-2013-20-pretrain-2.8.0/CC-MAIN-2013-20-part-00000.jsonl
-    output_s3_path: "s3://wuziming/toolcall-extractor-flow/output/v0004/"
+      # - "s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/test.jsonl"
+      - s3://pedia-doc-ai/wuziming/ST-20250304-en-cc-main-2013-20-pretrain-2.8.0/
+    output_s3_path: "s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/"
     id_key: "warc_record_id"
 
 serving:
@@ -21,12 +22,17 @@ serving:
     params:
       api_url: "http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions"
       model_name: "/data/share/models/Qwen3.5-122B-A10B/"
-      max_workers: 26
-      temperature: 0.1
+      max_workers: 100
       max_completion_tokens: 8192
-      read_timeout: 300
-      # chat_template_kwargs:
-      #   enable_thinking: false
+      chat_template_kwargs:
+        enable_thinking: false
+
+      temperature: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repetition_penalty: 1.0
 
 operators:
   # Step 1: 输出改为 JSON
@@ -46,20 +52,12 @@ operators:
             3. Task category: databases, multimedia_processing, cloud_platforms, calendar_management, cryptocurrency, location_services, communication, search, file_systems, web_scraping, ecommerce_and_retail, customer_data_platforms, developer_tools, virtualization, version_control, research_and_data, aigc, travel_and_transportation, note_taking, language_translation, rag_systems, security_and_iam, social_media, monitoring, weather_services, customer_support, blockchain, knowledge_and_memory, financial_trading, marketing, enterprise_business_intelligence, transportation_logistics, iphone_android, smart_home, education_elearning, robot_control, website_control, gaming_entertainment
 
             # Input
-            {text}
+            {input_text_key}
 
             # Output Format (JSON only)
-            {{
-              "multi_step": false
-            }}
+            {{"multi_step": false}}
             Or:
-            {{
-              "multi_step": true,
-              "summary": "xxx",
-              "domain": "Shopping, Sports",
-              "platform": "Operator",
-              "task": "customer_support"
-            }}
+            {{"multi_step": true, "summary": "xxx", "domain": "Shopping, Sports", "platform": "Operator", "task": "customer_support"}}
           on_missing: "raise"
     keys:
       input:
@@ -120,7 +118,7 @@ operators:
                  - The majority of tools describe functional data operations that either retrieve information from or modify the state of the environment (e.g., get_status, update_permissions)
 
             # Workflow Description
-            {text}
+            {input_text_key}
 
             # Output Format (JSON only)
             {{
@@ -170,5 +168,5 @@ pipeline:
     - "op_workflow_extractor"
     - "op_workflow_parser"
   execution:
-    partitions: 10000
-    max_parallelism: 4
+    partitions: 43
+    max_parallelism: 1
