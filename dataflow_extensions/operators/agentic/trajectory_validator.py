@@ -416,7 +416,8 @@ class TrajectoryRuleValidator(OperatorABC):
         validation_failures: dict[str, int] = {}
 
         for x in df.to_dict(orient="records"):
-            # 检查输入字段是否存在
+            try:
+                # 检查输入字段是否存在
             if (
                 self.candidate_tools_key not in x
                 or self.trajectory_key not in x
@@ -491,6 +492,10 @@ class TrajectoryRuleValidator(OperatorABC):
             elif not self.drop_failed_entries:
                 # 如果配置为不丢弃失败条目，也加入输出（带 is_valid=False 标记）
                 rtn.append(x)
+
+            except Exception as e:
+                self.logger.warning(f"Skipping entry due to exception: {e}")
+                continue
 
         # 构建统计信息
         stats_parts = [
