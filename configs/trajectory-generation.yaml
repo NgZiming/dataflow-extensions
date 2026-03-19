@@ -363,6 +363,11 @@ operators:
           - ["system", "system"]  # system 后只能跟 user
           - ["system", "tool"]  # system 后只能跟 user
           - ["system", "assistant"]  # system 后只能跟 user
+          - ["user", "system"]  # system 只能作为第一条消息
+          - ["user", "tool"]  # user 后必须是 assistant
+          - ["assistant", "system"]  # system 只能作为第一条消息
+          - ["tool", "system"]  # system 只能作为第一条消息
+          - ["tool", "tool"]  # tool 后必须是 assistant
       # 输出配置
       output_config:
         include_error_details: true
