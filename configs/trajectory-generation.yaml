@@ -11,8 +11,21 @@ storage:
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
     s3_paths:
-      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/
-    output_s3_path: "s3://pedia-doc-ai/wuziming/trajectory-generation-flow/v0008/"
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000001.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000002.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000003.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000004.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000005.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000006.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000007.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000008.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000009.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000010.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000011.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000012.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000013.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000014.jsonl
+    output_s3_path: "s3://pedia-doc-ai/wuziming/trajectory-generation-flow/first-1-out-of-3/"
     id_key: "warc_record_id"
 
 serving:
@@ -534,5 +547,5 @@ pipeline:
     - "op_hallucination_parser"
     - "op_field_extractor"
   execution:
-    partitions: 500
-    max_parallelism: 1
+    partitions: 14
+    max_parallelism: 4
