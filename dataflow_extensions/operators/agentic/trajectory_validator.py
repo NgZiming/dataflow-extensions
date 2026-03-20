@@ -141,7 +141,9 @@ class TrajectoryRuleValidator(OperatorABC):
         else:
             return "TrajectoryRuleValidator"
 
-    def _add_error(self, errors: list[dict], error_type: str, location: str, message: str):
+    def _add_error(
+        self, errors: list[dict], error_type: str, location: str, message: str
+    ):
         """辅助函数：添加错误信息。"""
         errors.append({"type": error_type, "location": location, "message": message})
 
@@ -155,18 +157,30 @@ class TrajectoryRuleValidator(OperatorABC):
 
             for field in self.tool_required_fields:
                 if field not in tool:
-                    self._add_error(errors, "tool_definition_error", f"tool_{idx}",
-                                   f"Tool '{tool_name}' missing required field: {field}")
+                    self._add_error(
+                        errors,
+                        "tool_definition_error",
+                        f"tool_{idx}",
+                        f"Tool '{tool_name}' missing required field: {field}",
+                    )
                     all_valid = False
 
             if "name" in tool:
                 if not self.name_pattern.match(tool["name"]):
-                    self._add_error(errors, "tool_definition_error", f"tool_{idx}",
-                                   f"Tool name '{tool['name']}' does not match pattern")
+                    self._add_error(
+                        errors,
+                        "tool_definition_error",
+                        f"tool_{idx}",
+                        f"Tool name '{tool['name']}' does not match pattern",
+                    )
                     all_valid = False
                 if self.unique_names and tool["name"] in tool_names:
-                    self._add_error(errors, "tool_definition_error", f"tool_{idx}",
-                                   f"Duplicate tool name: {tool['name']}")
+                    self._add_error(
+                        errors,
+                        "tool_definition_error",
+                        f"tool_{idx}",
+                        f"Duplicate tool name: {tool['name']}",
+                    )
                     all_valid = False
                 tool_names.add(tool["name"])
 
@@ -176,20 +190,31 @@ class TrajectoryRuleValidator(OperatorABC):
 
                 for field in self.schema_required_fields:
                     if field not in schema:
-                        self._add_error(errors, "tool_definition_error", f"tool_{idx}_schema",
-                                       f"Schema missing required field: {field}")
+                        self._add_error(
+                            errors,
+                            "tool_definition_error",
+                            f"tool_{idx}_schema",
+                            f"Schema missing required field: {field}",
+                        )
                         all_valid = False
 
                 if "properties" in schema:
                     for param_name, param_def in schema["properties"].items():
                         if "type" in param_def:
                             param_type = param_def["type"]
-                            types_to_check = param_type if isinstance(param_type, list) else [param_type]
+                            types_to_check = (
+                                param_type
+                                if isinstance(param_type, list)
+                                else [param_type]
+                            )
                             for t in types_to_check:
                                 if t not in self.valid_param_types:
-                                    self._add_error(errors, "tool_definition_error",
-                                                   f"tool_{idx}_param_{param_name}",
-                                                   f"Invalid parameter type '{t}'")
+                                    self._add_error(
+                                        errors,
+                                        "tool_definition_error",
+                                        f"tool_{idx}_param_{param_name}",
+                                        f"Invalid parameter type '{t}'",
+                                    )
                                     all_valid = False
 
         return all_valid
@@ -217,12 +242,11 @@ class TrajectoryRuleValidator(OperatorABC):
                 if self.validate_tool_names:
                     tool_name = call.get("name", "")
                     if tool_name not in tool_set:
-                        errors.append(
-                            {
-                                "type": "tool_call_error",
-                                "location": f"message_{msg_idx}_call_{call_idx}",
-                                "message": f"Tool '{tool_name}' not found in toolset",
-                            }
+                        self._add_error(
+                            errors,
+                            "tool_call_error",
+                            f"message_{msg_idx}_call_{call_idx}",
+                            f"Tool '{tool_name}' not found in toolset",
                         )
                         all_valid = False
                         continue
@@ -236,27 +260,42 @@ class TrajectoryRuleValidator(OperatorABC):
                         if self.validate_required_params:
                             missing = required_params - provided_params
                             if missing:
-                                self._add_error(errors, "tool_call_error",
-                                               f"message_{msg_idx}_call_{call_idx}",
-                                               f"Missing params: {missing}")
+                                self._add_error(
+                                    errors,
+                                    "tool_call_error",
+                                    f"message_{msg_idx}_call_{call_idx}",
+                                    f"Missing params: {missing}",
+                                )
                                 all_valid = False
 
                         if self.reject_unknown_params:
                             unknown = provided_params - set(properties.keys())
                             if unknown:
-                                self._add_error(errors, "tool_call_error",
-                                               f"message_{msg_idx}_call_{call_idx}",
-                                               f"Unknown params: {unknown}")
+                                self._add_error(
+                                    errors,
+                                    "tool_call_error",
+                                    f"message_{msg_idx}_call_{call_idx}",
+                                    f"Unknown params: {unknown}",
+                                )
                                 all_valid = False
 
                         if self.validate_param_types:
-                            for param_name, param_value in call.get("arguments", {}).items():
+                            for param_name, param_value in call.get(
+                                "arguments", {}
+                            ).items():
                                 if param_name in properties:
-                                    expected_type = properties[param_name].get("type", "")
-                                    if not self._check_param_type(param_value, expected_type):
-                                        self._add_error(errors, "tool_call_error",
-                                                       f"message_{msg_idx}_call_{call_idx}_param_{param_name}",
-                                                       f"Type mismatch for '{param_name}'")
+                                    expected_type = properties[param_name].get(
+                                        "type", ""
+                                    )
+                                    if not self._check_param_type(
+                                        param_value, expected_type
+                                    ):
+                                        self._add_error(
+                                            errors,
+                                            "tool_call_error",
+                                            f"message_{msg_idx}_call_{call_idx}_param_{param_name}",
+                                            f"Type mismatch for '{param_name}'",
+                                        )
                                         all_valid = False
 
         return all_valid
@@ -293,8 +332,9 @@ class TrajectoryRuleValidator(OperatorABC):
 
         all_valid = True
         if self.first_message_must_be_system and trajectory[0].get("role") != "system":
-            self._add_error(errors, "format_error", "message_0",
-                           "First message must be 'system'")
+            self._add_error(
+                errors, "format_error", "message_0", "First message must be 'system'"
+            )
             all_valid = False
 
         if self.validate_turn_order and len(trajectory) > 1:
@@ -302,8 +342,12 @@ class TrajectoryRuleValidator(OperatorABC):
                 cur = trajectory[i].get("role", "")
                 nxt = trajectory[i + 1].get("role", "")
                 if (cur, nxt) in self.invalid_transitions:
-                    self._add_error(errors, "format_error", f"message_{i}_to_{i+1}",
-                                   f"Invalid transition: {cur} -> {nxt}")
+                    self._add_error(
+                        errors,
+                        "format_error",
+                        f"message_{i}_to_{i+1}",
+                        f"Invalid transition: {cur} -> {nxt}",
+                    )
                     all_valid = False
         return all_valid
 
@@ -314,8 +358,12 @@ class TrajectoryRuleValidator(OperatorABC):
 
         for x in df.to_dict(orient="records"):
             try:
-                if (self.candidate_tools_key not in x or self.trajectory_key not in x
-                    or x[self.candidate_tools_key] is None or x[self.trajectory_key] is None):
+                if (
+                    self.candidate_tools_key not in x
+                    or self.trajectory_key not in x
+                    or x[self.candidate_tools_key] is None
+                    or x[self.trajectory_key] is None
+                ):
                     continue
 
                 tools = x[self.candidate_tools_key]
@@ -329,13 +377,17 @@ class TrajectoryRuleValidator(OperatorABC):
                 tool_set = {t.get("name", "") for t in tools}
                 tool_schemas = {t.get("name", ""): t for t in tools}
 
-                calls_valid = self._validate_tool_calls(trajectory, tool_set, tool_schemas, all_errors)
+                calls_valid = self._validate_tool_calls(
+                    trajectory, tool_set, tool_schemas, all_errors
+                )
                 format_valid = self._validate_dialogue_format(trajectory, all_errors)
                 is_valid = tools_valid and calls_valid and format_valid
 
                 if not is_valid:
                     for error in all_errors:
-                        validation_failures[error.get("type", "other")] =                             validation_failures.get(error.get("type", "other"), 0) + 1
+                        validation_failures[error.get("type", "other")] = (
+                            validation_failures.get(error.get("type", "other"), 0) + 1
+                        )
 
                 output = {
                     "is_valid": is_valid,
@@ -353,7 +405,11 @@ class TrajectoryRuleValidator(OperatorABC):
                 self.logger.warning(f"Skipping entry: {e}")
                 continue
 
-        stats = [f"Total: {total_count}", f"Passed: {len(rtn)}", f"Failed: {total_count - len(rtn)}"]
+        stats = [
+            f"Total: {total_count}",
+            f"Passed: {len(rtn)}",
+            f"Failed: {total_count - len(rtn)}",
+        ]
         stats.extend(f"{k}: {v}" for k, v in validation_failures.items())
         if self.drop_failed_entries:
             stats.append(f"Dropped: {total_count - len(rtn)}")
@@ -377,6 +433,3 @@ class TrajectoryRuleValidator(OperatorABC):
         filtered_df = self.run_data_frame(df)
         storage.write(filtered_df)
         return output_key
-
-
-
