@@ -206,7 +206,7 @@ class JsonParseFilter(OperatorABC):
             # 尝试解析 JSON
             try:
                 d = json.loads(json_string)
-            except json.JSONDecodeError as e:
+            except json.JSONDecodeError | ValueError as e:
                 self.logger.debug(f"Invalid JSON: {e}")
                 invalid_json_count += 1
                 continue
