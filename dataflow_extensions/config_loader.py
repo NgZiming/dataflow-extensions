@@ -60,53 +60,158 @@ PROMPT_REGISTRY = {
     # core_text
     "FormatStrPrompt": ("dataflow.prompts.core_text", "FormatStrPrompt"),
     # code
-    "CodeQualityEvaluatorPrompt": ("dataflow.prompts.code", "CodeQualityEvaluatorPrompt"),
-    "CodeCodeToInstructionGeneratorPrompt": ("dataflow.prompts.code", "CodeCodeToInstructionGeneratorPrompt"),
-    "CodeInstructionGeneratePrompt": ("dataflow.prompts.code", "CodeInstructionGeneratePrompt"),
-    "CodeInstructionEnhancement": ("dataflow.prompts.code", "CodeInstructionEnhancement"),
-    "CodeInstructionToCodeGeneratorPrompt": ("dataflow.prompts.code", "CodeInstructionToCodeGeneratorPrompt"),
+    "CodeQualityEvaluatorPrompt": (
+        "dataflow.prompts.code",
+        "CodeQualityEvaluatorPrompt",
+    ),
+    "CodeCodeToInstructionGeneratorPrompt": (
+        "dataflow.prompts.code",
+        "CodeCodeToInstructionGeneratorPrompt",
+    ),
+    "CodeInstructionGeneratePrompt": (
+        "dataflow.prompts.code",
+        "CodeInstructionGeneratePrompt",
+    ),
+    "CodeInstructionEnhancement": (
+        "dataflow.prompts.code",
+        "CodeInstructionEnhancement",
+    ),
+    "CodeInstructionToCodeGeneratorPrompt": (
+        "dataflow.prompts.code",
+        "CodeInstructionToCodeGeneratorPrompt",
+    ),
     "DiyCodePrompt": ("dataflow.prompts.code", "DiyCodePrompt"),
     # kbcleaning
     "KnowledgeCleanerPrompt": ("dataflow.prompts.kbcleaning", "KnowledgeCleanerPrompt"),
-    "MathbookQuestionExtractPrompt": ("dataflow.prompts.kbcleaning", "MathbookQuestionExtractPrompt"),
+    "MathbookQuestionExtractPrompt": (
+        "dataflow.prompts.kbcleaning",
+        "MathbookQuestionExtractPrompt",
+    ),
     # func_call
     "ExtractScenarioPrompt": ("dataflow.prompts.func_call", "ExtractScenarioPrompt"),
     "ExpandScenarioPrompt": ("dataflow.prompts.func_call", "ExpandScenarioPrompt"),
-    "FuncAtomicTaskGeneratePrompt": ("dataflow.prompts.func_call", "FuncAtomicTaskGeneratePrompt"),
-    "SequentialTaskGeneratePrompt": ("dataflow.prompts.func_call", "SequentialTaskGeneratePrompt"),
-    "ParathenSeqTaskGeneratePrompt": ("dataflow.prompts.func_call", "ParathenSeqTaskGeneratePrompt"),
-    "CompositionTaskFilterPrompt": ("dataflow.prompts.func_call", "CompositionTaskFilterPrompt"),
+    "FuncAtomicTaskGeneratePrompt": (
+        "dataflow.prompts.func_call",
+        "FuncAtomicTaskGeneratePrompt",
+    ),
+    "SequentialTaskGeneratePrompt": (
+        "dataflow.prompts.func_call",
+        "SequentialTaskGeneratePrompt",
+    ),
+    "ParathenSeqTaskGeneratePrompt": (
+        "dataflow.prompts.func_call",
+        "ParathenSeqTaskGeneratePrompt",
+    ),
+    "CompositionTaskFilterPrompt": (
+        "dataflow.prompts.func_call",
+        "CompositionTaskFilterPrompt",
+    ),
     "FuncGeneratePrompt": ("dataflow.prompts.func_call", "FuncGeneratePrompt"),
     "ConversationUserPrompt": ("dataflow.prompts.func_call", "ConversationUserPrompt"),
-    "ConversationAssistantPrompt": ("dataflow.prompts.func_call", "ConversationAssistantPrompt"),
+    "ConversationAssistantPrompt": (
+        "dataflow.prompts.func_call",
+        "ConversationAssistantPrompt",
+    ),
     "ConversationToolPrompt": ("dataflow.prompts.func_call", "ConversationToolPrompt"),
     "ConversationEvalPrompt": ("dataflow.prompts.func_call", "ConversationEvalPrompt"),
     # reasoning
-    "DiyAnswerGeneratorPrompt": ("dataflow.prompts.reasoning.diy", "DiyAnswerGeneratorPrompt"),
-    "DiyQuestionFilterPrompt": ("dataflow.prompts.reasoning.diy", "DiyQuestionFilterPrompt"),
-    "DiyQuestionSynthesisPrompt": ("dataflow.prompts.reasoning.diy", "DiyQuestionSynthesisPrompt"),
-    "GeneralAnswerGeneratorPrompt": ("dataflow.prompts.reasoning.general", "GeneralAnswerGeneratorPrompt"),
-    "GeneralQuestionSynthesisPrompt": ("dataflow.prompts.reasoning.general", "GeneralQuestionSynthesisPrompt"),
-    "GeneralQuestionFilterPrompt": ("dataflow.prompts.reasoning.general", "GeneralQuestionFilterPrompt"),
-    "MathAnswerGeneratorPrompt": ("dataflow.prompts.reasoning.math", "MathAnswerGeneratorPrompt"),
-    "MathQuestionSynthesisPrompt": ("dataflow.prompts.reasoning.math", "MathQuestionSynthesisPrompt"),
-    "MathQuestionCategoryPrompt": ("dataflow.prompts.reasoning.math", "MathQuestionCategoryPrompt"),
-    "MathQuestionDifficultyPrompt": ("dataflow.prompts.reasoning.math", "MathQuestionDifficultyPrompt"),
-    "MathQuestionFilterPrompt": ("dataflow.prompts.reasoning.math", "MathQuestionFilterPrompt"),
-    "MathQuestionSequentialFusionGeneratorPrompt": ("dataflow.prompts.reasoning.math", "MathQuestionSequentialFusionGeneratorPrompt"),
-    "MathQuestionParallelFusionGeneratorPrompt": ("dataflow.prompts.reasoning.math", "MathQuestionParallelFusionGeneratorPrompt"),
-    "MathQuestionConditionFusionGeneratorPrompt": ("dataflow.prompts.reasoning.math", "MathQuestionConditionFusionGeneratorPrompt"),
-    "MathQuestionEvaluatorPrompt": ("dataflow.prompts.reasoning.math", "MathQuestionEvaluatorPrompt"),
+    "DiyAnswerGeneratorPrompt": (
+        "dataflow.prompts.reasoning.diy",
+        "DiyAnswerGeneratorPrompt",
+    ),
+    "DiyQuestionFilterPrompt": (
+        "dataflow.prompts.reasoning.diy",
+        "DiyQuestionFilterPrompt",
+    ),
+    "DiyQuestionSynthesisPrompt": (
+        "dataflow.prompts.reasoning.diy",
+        "DiyQuestionSynthesisPrompt",
+    ),
+    "GeneralAnswerGeneratorPrompt": (
+        "dataflow.prompts.reasoning.general",
+        "GeneralAnswerGeneratorPrompt",
+    ),
+    "GeneralQuestionSynthesisPrompt": (
+        "dataflow.prompts.reasoning.general",
+        "GeneralQuestionSynthesisPrompt",
+    ),
+    "GeneralQuestionFilterPrompt": (
+        "dataflow.prompts.reasoning.general",
+        "GeneralQuestionFilterPrompt",
+    ),
+    "MathAnswerGeneratorPrompt": (
+        "dataflow.prompts.reasoning.math",
+        "MathAnswerGeneratorPrompt",
+    ),
+    "MathQuestionSynthesisPrompt": (
+        "dataflow.prompts.reasoning.math",
+        "MathQuestionSynthesisPrompt",
+    ),
+    "MathQuestionCategoryPrompt": (
+        "dataflow.prompts.reasoning.math",
+        "MathQuestionCategoryPrompt",
+    ),
+    "MathQuestionDifficultyPrompt": (
+        "dataflow.prompts.reasoning.math",
+        "MathQuestionDifficultyPrompt",
+    ),
+    "MathQuestionFilterPrompt": (
+        "dataflow.prompts.reasoning.math",
+        "MathQuestionFilterPrompt",
+    ),
+    "MathQuestionSequentialFusionGeneratorPrompt": (
+        "dataflow.prompts.reasoning.math",
+        "MathQuestionSequentialFusionGeneratorPrompt",
+    ),
+    "MathQuestionParallelFusionGeneratorPrompt": (
+        "dataflow.prompts.reasoning.math",
+        "MathQuestionParallelFusionGeneratorPrompt",
+    ),
+    "MathQuestionConditionFusionGeneratorPrompt": (
+        "dataflow.prompts.reasoning.math",
+        "MathQuestionConditionFusionGeneratorPrompt",
+    ),
+    "MathQuestionEvaluatorPrompt": (
+        "dataflow.prompts.reasoning.math",
+        "MathQuestionEvaluatorPrompt",
+    ),
     # text2sql
-    "Text2SQLCorrespondenceFilterPrompt": ("dataflow.prompts.text2sql", "Text2SQLCorrespondenceFilterPrompt"),
-    "Text2SQLCotGeneratorPrompt": ("dataflow.prompts.text2sql", "Text2SQLCotGeneratorPrompt"),
-    "SelectSQLGeneratorPrompt": ("dataflow.prompts.text2sql", "SelectSQLGeneratorPrompt"),
-    "SelectVecSQLGeneratorPrompt": ("dataflow.prompts.text2sql", "SelectVecSQLGeneratorPrompt"),
-    "Text2SQLQuestionGeneratorPrompt": ("dataflow.prompts.text2sql", "Text2SQLQuestionGeneratorPrompt"),
-    "Text2VecSQLQuestionGeneratorPrompt": ("dataflow.prompts.text2sql", "Text2VecSQLQuestionGeneratorPrompt"),
-    "SQLVariationGeneratorPrompt": ("dataflow.prompts.text2sql", "SQLVariationGeneratorPrompt"),
-    "Text2SQLPromptGeneratorPrompt": ("dataflow.prompts.text2sql", "Text2SQLPromptGeneratorPrompt"),
-    "Text2VecSQLPromptGeneratorPrompt": ("dataflow.prompts.text2sql", "Text2VecSQLPromptGeneratorPrompt"),
+    "Text2SQLCorrespondenceFilterPrompt": (
+        "dataflow.prompts.text2sql",
+        "Text2SQLCorrespondenceFilterPrompt",
+    ),
+    "Text2SQLCotGeneratorPrompt": (
+        "dataflow.prompts.text2sql",
+        "Text2SQLCotGeneratorPrompt",
+    ),
+    "SelectSQLGeneratorPrompt": (
+        "dataflow.prompts.text2sql",
+        "SelectSQLGeneratorPrompt",
+    ),
+    "SelectVecSQLGeneratorPrompt": (
+        "dataflow.prompts.text2sql",
+        "SelectVecSQLGeneratorPrompt",
+    ),
+    "Text2SQLQuestionGeneratorPrompt": (
+        "dataflow.prompts.text2sql",
+        "Text2SQLQuestionGeneratorPrompt",
+    ),
+    "Text2VecSQLQuestionGeneratorPrompt": (
+        "dataflow.prompts.text2sql",
+        "Text2VecSQLQuestionGeneratorPrompt",
+    ),
+    "SQLVariationGeneratorPrompt": (
+        "dataflow.prompts.text2sql",
+        "SQLVariationGeneratorPrompt",
+    ),
+    "Text2SQLPromptGeneratorPrompt": (
+        "dataflow.prompts.text2sql",
+        "Text2SQLPromptGeneratorPrompt",
+    ),
+    "Text2VecSQLPromptGeneratorPrompt": (
+        "dataflow.prompts.text2sql",
+        "Text2VecSQLPromptGeneratorPrompt",
+    ),
 }
 
 # Pipeline 类型映射（只支持 PartitionPipelineParallelRun）
@@ -506,7 +611,7 @@ class PipelineConfigLoader:
             self.config.storage.params["endpoint"],
             self.config.storage.params["ak"],
             self.config.storage.params["sk"],
-            f"{self.config.storage.params['output_s3_path']}_PROGRESS.txt",
+            f"{self.config.storage.params['output_s3_path']}_PROGRESS.json",
         )
 
         attr_map = {"__init__": class_init, "forward": class_forward}
