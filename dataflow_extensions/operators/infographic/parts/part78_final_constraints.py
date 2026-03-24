@@ -20,6 +20,7 @@ class InfographicPart78FinalConstraintsGenerator(InfographicPartBaseGenerator):
 - 主题：{topic}
 - 内容描述：{content_description}
 - 前序输出：{previous_output}
+- 语言规范：{language}
 
 **风格指南 (来自 style_selector):**
 - 视觉美学：{Visual_Aesthetics}
@@ -103,6 +104,7 @@ class InfographicPart78FinalConstraintsGenerator(InfographicPartBaseGenerator):
 3. Image_Quality 是否与 Part 2 的材质和氛围一致？
 4. Negative_Prompts 是否与 Avoid 列表一致？
 5. 约束条件是否与 Part 1-5 保持一致？
+6. 输出的结果是否跟输入的语言类型：{language}，保持一致？
 
 Output pure JSON only, no markdown.
 """

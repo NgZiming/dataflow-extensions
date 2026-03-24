@@ -21,6 +21,7 @@ class InfographicPart34TextSystemGenerator(InfographicPartBaseGenerator):
 - 主题：{topic}
 - 内容描述：{content_description}
 - 前序输出：{previous_output}
+- 语言规范：{language}
 
 **风格指南 (来自 style_selector):**
 - 视觉美学：{Visual_Aesthetics}
@@ -101,6 +102,7 @@ class InfographicPart34TextSystemGenerator(InfographicPartBaseGenerator):
 3. Headline_Font 是否与 Part 2 的材质风格一致？
 4. General_Font 是否与标题字体协调？
 5. General_Color 是否与背景形成良好对比？
+6. 输出的结果是否跟输入的语言类型：{language}，保持一致？
 
 Output pure JSON only, no markdown.
 """
