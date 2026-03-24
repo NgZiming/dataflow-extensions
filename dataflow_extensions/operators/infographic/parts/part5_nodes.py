@@ -22,6 +22,7 @@ class InfographicPart5NodesGenerator(InfographicPartBaseGenerator):
 - 主题：{topic}
 - 内容描述：{content_description}
 - 前序输出：{previous_output}
+- 语言规范：{language}
 
 **风格指南 (来自 style_selector):**
 - 视觉美学：{Visual_Aesthetics}
@@ -154,6 +155,7 @@ Node_ID 应尽可能从内容文本中提取有意义的语义关键词，遵循
 6. Visual_Anchor_Description 是否包含可被 SD/MJ 理解的视觉描述？
 7. 颜色是否与 Content_Label_System.General_Color 匹配？
 8. 节点风格是否与 Part 1-4 保持一致？
+9. 输出的结果是否跟输入的语言类型：{language}，保持一致？
 
 Output pure JSON only, no markdown.
 """
