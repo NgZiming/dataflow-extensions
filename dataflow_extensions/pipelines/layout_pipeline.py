@@ -1,7 +1,7 @@
 from dataflow.pipeline.Pipeline import StreamBatchedPipelineABC
 from dataflow.pipeline.plugin import S3CacheStorage
 
-from dataflow.utils.s3_plugin import S3JsonlStorage, S3MediaStorage
+from dataflow.utils.storage import S3Storage, S3MediaStorage
 from dataflow_extensions.operators.layout.mineru import MinerULayout
 from dataflow_extensions.operators.layout.paddle import PaddleLayout
 from dataflow_extensions.operators.layout.piou_filter import PIOU
@@ -25,12 +25,14 @@ class LayoutPipeline(StreamBatchedPipelineABC):
         )
         super().__init__(self.cache_storage)
 
-        self.storage = S3JsonlStorage(
-            s3_ep,
-            s3_ak,
-            s3_sk,
-            s3_input_files,
-            f"{s3_output_dir}",
+        self.storage = S3Storage(
+            endpoint=s3_ep,
+            ak=s3_ak,
+            sk=s3_sk,
+            s3_paths=s3_input_files,
+            output_s3_path=f"{s3_output_dir}",
+            id_key="id",
+            cache_type="jsonl",
         )
         self.media_storage = S3MediaStorage(s3_ep, s3_ak, s3_sk)
 

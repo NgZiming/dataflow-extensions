@@ -2,7 +2,7 @@ import os
 
 from dataflow.pipeline.Pipeline import StreamBatchedPipelineABC
 from dataflow.pipeline.plugin import S3CacheStorage
-from dataflow.utils.s3_plugin import S3JsonlStorage
+from dataflow.utils.storage import S3Storage
 from dataflow.serving.api_llm_serving_request import APILLMServing_request
 
 from dataflow_extensions.operators.infographic.parts.style_selector import (

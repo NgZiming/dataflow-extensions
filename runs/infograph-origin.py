@@ -39,8 +39,8 @@ import os
 
 from dataflow.pipeline.Pipeline import PartitionedPipelineRecoveryABC
 from dataflow.pipeline.plugin import S3CacheStorage
-from dataflow.utils.s3_plugin import (
-    S3JsonlStorage,
+from dataflow.utils.storage import (
+    S3Storage,
     get_s3_client,
     list_s3_objects_detailed,
 )

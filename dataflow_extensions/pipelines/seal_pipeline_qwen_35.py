@@ -2,7 +2,7 @@ from dataflow.operators.core_vision import PromptedVQAGenerator
 from dataflow.pipeline.Pipeline import StreamBatchedPipelineABC, PipelineABC
 from dataflow.pipeline.plugin import S3CacheStorage
 from dataflow.serving.api_vlm_serving_openai import APIVLMServing_openai
-from dataflow.utils.s3_plugin import S3JsonlStorage, S3MediaStorage
+from dataflow.utils.storage import S3Storage, S3MediaStorage
 
 from dataflow_extensions.operators.core.dedup_count_filter import (
     ExactDeduplicateCountFilter,
@@ -33,12 +33,14 @@ class SealPipeline(StreamBatchedPipelineABC):
         )
         super().__init__(self.cache_storage)
 
-        self.storage = S3JsonlStorage(
-            s3_ep,
-            s3_ak,
-            s3_sk,
-            s3_input_files,
-            f"{s3_output_dir}",
+        self.storage = S3Storage(
+            endpoint=s3_ep,
+            ak=s3_ak,
+            sk=s3_sk,
+            s3_paths=s3_input_files,
+            output_s3_path=f"{s3_output_dir}",
+            id_key="id",
+            cache_type="jsonl",
         )
         self.media_storage = S3MediaStorage(s3_ep, s3_ak, s3_sk)
 
@@ -92,12 +94,14 @@ class SealDedupPipeline(PipelineABC):
         )
         super().__init__(self.cache_storage)
 
-        self.storage = S3JsonlStorage(
-            s3_ep,
-            s3_ak,
-            s3_sk,
-            s3_input_files,
-            f"{s3_output_dir}",
+        self.storage = S3Storage(
+            endpoint=s3_ep,
+            ak=s3_ak,
+            sk=s3_sk,
+            s3_paths=s3_input_files,
+            output_s3_path=f"{s3_output_dir}",
+            id_key="id",
+            cache_type="jsonl",
         )
 
         self.op1 = SealJoinText()

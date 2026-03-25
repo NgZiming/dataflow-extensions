@@ -32,15 +32,31 @@ from dataflow.utils.registry import OPERATOR_REGISTRY
 
 # ==================== 组件类型注册表 ====================
 
-# Storage 类型映射（只支持 S3JsonlStorage）
+# Storage 类型映射
 STORAGE_REGISTRY = {
-    "S3JsonlStorage": ("dataflow.utils.s3_plugin", "S3JsonlStorage"),
+    # S3 存储
+    "S3Storage": ("dataflow.utils.storage", "S3Storage"),
+    # 兼容旧配置
+    "S3JsonlStorage": ("dataflow.utils.storage", "S3Storage"),
+    # 本地文件存储
+    "FileStorage": ("dataflow.utils.storage", "FileStorage"),
 }
 
 # MediaStorage 类型映射
 MEDIA_STORAGE_REGISTRY = {
-    "S3MediaStorage": ("dataflow.utils.s3_plugin", "S3MediaStorage"),
+    # S3 媒体存储
+    "S3MediaStorage": ("dataflow.utils.storage", "S3MediaStorage"),
+    # 本地文件媒体存储
+    "FileMediaStorage": ("dataflow.utils.storage", "FileMediaStorage"),
 }
+# CacheStorage 类型映射（用于进度存储）
+CACHE_STORAGE_REGISTRY = {
+    # S3 进度存储
+    "S3CacheStorage": ("dataflow.utils.storage", "S3CacheStorage"),
+    # 本地文件进度存储
+    "FileCacheStorage": ("dataflow.utils.storage", "FileCacheStorage"),
+}
+
 
 # Serving 类型映射
 SERVING_REGISTRY = {
@@ -214,11 +230,17 @@ PROMPT_REGISTRY = {
     ),
 }
 
-# Pipeline 类型映射（只支持 PartitionPipelineParallelRun）
+# Pipeline 类型映射
 PIPELINE_REGISTRY = {
+    # 并行分片管道
     "PartitionPipelineParallelRun": (
         "dataflow.pipeline.Pipeline",
         "PartitionPipelineParallelRun",
+    ),
+    # 基础管道
+    "PipelineABC": (
+        "dataflow.pipeline.Pipeline",
+        "PipelineABC",
     ),
 }
 
@@ -228,7 +250,7 @@ PIPELINE_REGISTRY = {
 
 @dataclass
 class StorageConfig:
-    """Storage 配置（S3JsonlStorage）"""
+    """Storage 配置（S3Storage 或 FileStorage）"""
 
     type: str = ""
     params: Dict[str, Any] = field(default_factory=dict)
@@ -369,44 +391,105 @@ class ComponentFactory:
 
     @staticmethod
     def create_storage(config: StorageConfig) -> Any:
-        """创建 Storage 实例（仅 S3JsonlStorage）"""
+        """创建 Storage 实例（S3Storage 或 FileStorage）"""
         if config.type not in STORAGE_REGISTRY:
             raise ValueError(
-                f"Unsupported storage type: {config.type}. Only S3JsonlStorage is supported."
+                f"Unsupported storage type: {config.type}. Supported: {list(STORAGE_REGISTRY.keys())}"
             )
 
         module_path, class_name = STORAGE_REGISTRY[config.type]
         storage_class = ComponentFactory.import_class(module_path, class_name)
 
-        # 参数映射：YAML 参数名 -> S3JsonlStorage 参数名
-        params = {
-            "endpoint": config.params.get("endpoint"),
-            "ak": config.params.get("ak"),
-            "sk": config.params.get("sk"),
-            "s3_paths": config.params.get("s3_paths"),
-            "output_s3_path": config.params.get("output_s3_path"),
-            "id_key": config.params.get("id_key"),
-        }
+        # 根据 Storage 类型映射参数
+        if config.type in ["S3Storage", "S3JsonlStorage"]:
+            # S3Storage 参数
+            params = {
+                "endpoint": config.params.get("endpoint"),
+                "ak": config.params.get("ak"),
+                "sk": config.params.get("sk"),
+                "s3_paths": config.params.get("s3_paths"),
+                "output_s3_path": config.params.get("output_s3_path"),
+                "id_key": config.params.get("id_key", "id"),
+                "cache_type": config.params.get("cache_type", "jsonl"),
+            }
+        elif config.type == "FileStorage":
+            # FileStorage 参数
+            params = {
+                "first_entry_file_name": config.params.get("first_entry_file_name"),
+                "id_key": config.params.get("id_key", "id"),
+                "cache_path": config.params.get("cache_path", "./cache"),
+                "cache_type": config.params.get("cache_type", "jsonl"),
+            }
+        else:
+            raise ValueError(f"Unsupported storage type: {config.type}")
+
         return storage_class(**params)
 
     @staticmethod
     def create_media_storage(config: MediaStorageConfig) -> Any:
-        """创建 MediaStorage 实例（仅 S3MediaStorage）"""
+        """创建 MediaStorage 实例（S3MediaStorage 或 FileMediaStorage）"""
         if config.type not in MEDIA_STORAGE_REGISTRY:
             raise ValueError(
-                f"Unsupported media_storage type: {config.type}. Only S3MediaStorage is supported."
+                f"Unsupported media_storage type: {config.type}. Supported: {list(MEDIA_STORAGE_REGISTRY.keys())}"
             )
 
         module_path, class_name = MEDIA_STORAGE_REGISTRY[config.type]
         media_storage_class = ComponentFactory.import_class(module_path, class_name)
 
-        # 参数映射：YAML 参数名 -> S3MediaStorage 参数名
-        params = {
-            "endpoint": config.params.get("endpoint"),
-            "ak": config.params.get("ak"),
-            "sk": config.params.get("sk"),
-        }
+        # 根据 MediaStorage 类型映射参数
+        if config.type == "S3MediaStorage":
+            params = {
+                "endpoint": config.params.get("endpoint"),
+                "ak": config.params.get("ak"),
+                "sk": config.params.get("sk"),
+            }
+        elif config.type == "FileMediaStorage":
+            # FileMediaStorage 不需要参数
+            params = {}
+        else:
+            raise ValueError(f"Unsupported media_storage type: {config.type}")
+
         return media_storage_class(**params)
+
+    @staticmethod
+    def create_cache_storage(
+        cache_storage_type: str, cache_storage_params: Dict[str, Any]
+    ) -> Any:
+        """创建 CacheStorage 实例（用于进度存储）
+
+        Args:
+            cache_storage_type: CacheStorage 类型（"S3CacheStorage" 或 "FileCacheStorage"）
+            cache_storage_params: 初始化参数
+
+        Returns:
+            CacheStorage 实例
+        """
+        if cache_storage_type not in CACHE_STORAGE_REGISTRY:
+            raise ValueError(
+                f"Unsupported cache_storage type: {cache_storage_type}. Supported: {list(CACHE_STORAGE_REGISTRY.keys())}"
+            )
+
+        module_path, class_name = CACHE_STORAGE_REGISTRY[cache_storage_type]
+        cache_storage_class = ComponentFactory.import_class(module_path, class_name)
+
+        # 根据 CacheStorage 类型映射参数
+        if cache_storage_type == "S3CacheStorage":
+            params = {
+                "endpoint": cache_storage_params.get("endpoint"),
+                "ak": cache_storage_params.get("ak"),
+                "sk": cache_storage_params.get("sk"),
+                "cache_file": cache_storage_params.get("cache_file"),
+            }
+        elif cache_storage_type == "FileCacheStorage":
+            params = {
+                "cache_file": cache_storage_params.get(
+                    "cache_file", "./cache/progress.json"
+                ),
+            }
+        else:
+            raise ValueError(f"Unsupported cache_storage type: {cache_storage_type}")
+
+        return cache_storage_class(**params)
 
     @staticmethod
     def create_serving(config: ServingConfig, media_storage: Any = None) -> Any:
@@ -597,21 +680,38 @@ class PipelineConfigLoader:
         return pipeline
 
     def _create_pipeline(self) -> Any:
-        """创建 Pipeline 实例"""
+        """创建 Pipeline 实例
+
+        CacheStorage 自动根据 storage.type 推断，无需 YAML 配置：
+        - S3Storage/S3JsonlStorage → S3CacheStorage
+        - FileStorage → FileCacheStorage
+        """
         if self.config.pipeline_type not in PIPELINE_REGISTRY:
             raise ValueError(f"Unsupported pipeline type: {self.config.pipeline_type}")
 
         module_path, class_name = PIPELINE_REGISTRY[self.config.pipeline_type]
         pipeline_class = ComponentFactory.import_class(module_path, class_name)
 
-        # 创建 S3CacheStorage（使用 storage 的 S3 配置）
-        from dataflow.pipeline.plugin import S3CacheStorage
+        # 自动推断 CacheStorage 类型和参数
+        if self.config.storage.type in ["S3Storage", "S3JsonlStorage"]:
+            # S3 存储 → S3CacheStorage
+            cache_storage_type = "S3CacheStorage"
+            cache_storage_params = {
+                "endpoint": self.config.storage.params.get("endpoint"),
+                "ak": self.config.storage.params.get("ak"),
+                "sk": self.config.storage.params.get("sk"),
+                "cache_file": f"{self.config.storage.params.get('output_s3_path', '')}_PROGRESS.txt",
+            }
+        else:
+            # FileStorage → FileCacheStorage
+            cache_storage_type = "FileCacheStorage"
+            cache_storage_params = {
+                "cache_file": self.config.storage.params.get("cache_path", "./cache")
+                + "/progress.json",
+            }
 
-        cache_storage = S3CacheStorage(
-            self.config.storage.params["endpoint"],
-            self.config.storage.params["ak"],
-            self.config.storage.params["sk"],
-            f"{self.config.storage.params['output_s3_path']}_PROGRESS.json",
+        cache_storage = ComponentFactory.create_cache_storage(
+            cache_storage_type, cache_storage_params
         )
 
         attr_map = {"__init__": class_init, "forward": class_forward}
