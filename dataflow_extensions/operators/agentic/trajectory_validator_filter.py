@@ -10,7 +10,7 @@ from dataflow.utils.storage import DataFlowStorage
 
 
 @OPERATOR_REGISTRY.register()
-class TrajectoryRuleValidator(OperatorABC):
+class TrajectoryRuleValidatorFilter(OperatorABC):
     """
     基于规则的轨迹验证器。
 
@@ -45,7 +45,7 @@ class TrajectoryRuleValidator(OperatorABC):
         output_config: dict | None = None,
     ):
         self.logger = get_logger()
-        self.logger.info("Initializing TrajectoryRuleValidator")
+        self.logger.info("Initializing TrajectoryRuleValidatorFilter")
 
         self.tool_required_fields = (tool_definition_rules or {}).get(
             "required_fields", self.TOOL_REQUIRED_FIELDS
@@ -139,7 +139,7 @@ class TrajectoryRuleValidator(OperatorABC):
                 "Validate trajectories after Stage 4 (Trajectory Refinement)."
             )
         else:
-            return "TrajectoryRuleValidator"
+            return "TrajectoryRuleValidatorFilter"
 
     def _add_error(
         self, errors: list[dict], error_type: str, location: str, message: str
