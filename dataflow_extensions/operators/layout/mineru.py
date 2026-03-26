@@ -8,8 +8,7 @@ import pandas as pd
 from dataflow import get_logger
 from dataflow.core import OperatorABC
 from dataflow.utils.registry import OPERATOR_REGISTRY
-from dataflow.utils.storage import DataFlowStorage
-from dataflow.utils.s3_plugin import MediaStorage
+from dataflow.utils.storage import DataFlowStorage, MediaStorage
 
 from mineru_vl_utils import MinerUClient
 from PIL import Image

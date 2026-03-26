@@ -4,8 +4,7 @@ import requests
 from dataflow import get_logger
 from dataflow.core import OperatorABC
 from dataflow.utils.registry import OPERATOR_REGISTRY
-from dataflow.utils.storage import DataFlowStorage
-from dataflow.utils.s3_plugin import MediaStorage
+from dataflow.utils.storage import DataFlowStorage, MediaStorage
 
 from tqdm import tqdm
 

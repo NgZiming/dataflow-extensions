@@ -12,8 +12,7 @@ from dataclasses import dataclass
 from dataflow import get_logger
 from dataflow.core import OperatorABC
 from dataflow.utils.registry import OPERATOR_REGISTRY
-from dataflow.utils.storage import DataFlowStorage
-from dataflow.utils.s3_plugin import MediaStorage
+from dataflow.utils.storage import DataFlowStorage, MediaStorage
 
 from tqdm import tqdm
 from PIL import Image
@@ -502,7 +501,7 @@ def compute_page_iou(
 
 
 if __name__ == "__main__":
-    from dataflow.utils.s3_plugin import S3MediaStorage
+    from dataflow.utils.storage import S3MediaStorage
 
     s3_ak = os.environ["AK"]
     s3_sk = os.environ["SK"]
