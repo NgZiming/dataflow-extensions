@@ -4,8 +4,9 @@ metadata:
   version: "1.0.0"
   description: "基于 GEM 论文 Stage 3+4+5+6+7: Trajectory Generation + Refinement + Validation + Hallucination Detection + Filtering，从文本和工作流生成、优化并验证多轮工具调用轨迹（JSON 输出格式）"
 
-storage:
-  type: "S3JsonlStorage"
+# ==================== 数据源（单个） ====================
+data_source:
+  type: "S3DataSource"
   params:
     endpoint: "${S3_EP:}"
     ak: "${S3_AK:}"
@@ -25,9 +26,20 @@ storage:
       - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000012.jsonl
       - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000013.jsonl
       - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000014.jsonl
+    format_type: "jsonl"
+
+# ==================== 存储（单个） ====================
+storage:
+  type: "S3Storage"
+  params:
+    endpoint: "${S3_EP:}"
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
     output_s3_path: "s3://pedia-doc-ai/wuziming/trajectory-generation-flow/first-1-out-of-3/"
     id_key: "warc_record_id"
+    cache_type: "jsonl"
 
+# ==================== Serving ====================
 serving:
   qwen3_5_122b:
     type: "APILLMServing_request"
@@ -46,6 +58,7 @@ serving:
       chat_template_kwargs:
         enable_thinking: false
 
+# ==================== Operators ====================
 operators:
   # Step 0: Workflow 展开 - 将包含多个 workflow 的单行数据展开为多行
   op_workflow_exploder:
@@ -120,7 +133,7 @@ operators:
                  - Parameter Validation: The arguments passed to the tools must exactly match the tool definitions, including the required parameters. The Assistant should avoid any missing parameters and validate that the values are accurate.
 
             4. Tool Responses: Structured and Complete
-               - Correctness of Tool Call: A success response should only be returned if the tool call is correct (including both the correct function name and parameters). If any part of the tool call is incorrect or incomplete, the tool should return a failure response, indicating what went wron
+               - Correctness of Tool Call: A success response should only be returned if the tool call is correct (including both the correct function name and parameters). If any part of the tool call is incorrect or incomplete, the tool should return a failure response, indicating what went wrong.
                - Success Response: The tool's success response must return all relevant information in a well-structured format (e.g., JSON). This includes not just the requested data, but also any other relevant details, such as order ID, status, product ID, item ID, etc., in case the user requires further context.
                - Error Response: When there is an error, the tool should return only the error message. No additional information should be provided that directly aids the Assistant in recovering from the error.
                - Consistent Response Structure: The format and content of the tool's responses should remain consistent throughout the conversation. This ensures clarity and reliability in the tool's output, helping to maintain a smooth user experience.
@@ -534,6 +547,7 @@ operators:
         output_refined_trajectory_key: "refined_trajectory"
         output_hallucination_score_key: "hallucination_score"
 
+# ==================== Pipeline ====================
 pipeline:
   type: "PartitionPipelineParallelRun"
   steps:

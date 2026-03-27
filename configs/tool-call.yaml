@@ -4,18 +4,30 @@ metadata:
   version: "1.0.0"
   description: "从文本数据中过滤和提取多步操作/工具调用数据"
 
-storage:
-  type: "S3Storage"
+# ==================== 数据源（单个） ====================
+data_source:
+  type: "S3DataSource"
   params:
     endpoint: "${S3_EP:}"
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
     s3_paths:
       # - "s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/test.jsonl"
-      - s3://pedia-doc-ai/wuziming/ST-20250304-en-cc-main-2013-20-pretrain-2.8.0/CC-MAIN-2013-20-part-00000.jsonl
+      - s3://shared-base-data/datasets/lm2.8_base_data/en/ST-20250304-en-cc-main-2024-30-pretrain-2.8.0/
+    format_type: "jsonl"
+
+# ==================== 存储（单个） ====================
+storage:
+  type: "S3Storage"
+  params:
+    endpoint: "${S3_EP:}"
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
     output_s3_path: "s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature-3/"
     id_key: "warc_record_id"
+    cache_type: "jsonl"
 
+# ==================== Serving ====================
 serving:
   qwen3_5_122b:
     type: "APILLMServing_request"
@@ -34,6 +46,7 @@ serving:
       presence_penalty: 1.5
       repetition_penalty: 1.0
 
+# ==================== Operators ====================
 operators:
   # Step 1: 输出改为 JSON
   op_multistep_extractor:
@@ -160,6 +173,7 @@ operators:
       output:
         output_key: "workflow"
 
+# ==================== Pipeline ====================
 pipeline:
   type: "PartitionPipelineParallelRun"
   steps:
