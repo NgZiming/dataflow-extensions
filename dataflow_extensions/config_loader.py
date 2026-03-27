@@ -389,24 +389,26 @@ class ComponentFactory:
         module_path, class_name = STORAGE_REGISTRY[config.type]
         storage_class = ComponentFactory.import_class(module_path, class_name)
 
-        params = {"data_source": data_source}
-
+        # S3Storage 需要 data_source + endpoint, ak, sk
         if config.type == "S3Storage":
-            params.update(
-                {
-                    "output_s3_path": config.params.get("output_s3_path"),
-                    "id_key": config.params.get("id_key", "id"),
-                    "cache_type": config.params.get("cache_type", "jsonl"),
-                }
-            )
+            params = {
+                "data_source": data_source,
+                "endpoint": config.params.get("endpoint"),
+                "ak": config.params.get("ak"),
+                "sk": config.params.get("sk"),
+                "output_s3_path": config.params.get("output_s3_path"),
+                "id_key": config.params.get("id_key", "id"),
+                "cache_type": config.params.get("cache_type", "jsonl"),
+            }
         elif config.type == "FileStorage":
-            params.update(
-                {
-                    "cache_path": config.params.get("cache_path", "./cache"),
-                    "id_key": config.params.get("id_key", "id"),
-                    "cache_type": config.params.get("cache_type", "jsonl"),
-                }
-            )
+            params = {
+                "data_source": data_source,
+                "cache_path": config.params.get("cache_path", "./cache"),
+                "id_key": config.params.get("id_key", "id"),
+                "cache_type": config.params.get("cache_type", "jsonl"),
+            }
+        else:
+            raise ValueError(f"Unsupported storage type: {config.type}")
 
         return storage_class(**params)
 
