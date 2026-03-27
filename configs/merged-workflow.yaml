@@ -8,7 +8,7 @@ metadata:
 data_source:
   type: "S3DataSource"
   params:
-    endpoint: "${S3_EP:}"
+    endpoint: "http://aoss.cn-sh-01c.sensecoreapi-oss.cn/"
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
     s3_paths:
@@ -19,7 +19,7 @@ data_source:
 storage:
   type: "S3Storage"
   params:
-    endpoint: "${S3_EP:}"
+    endpoint: "http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/"
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
     output_s3_path: "s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/ST-20250304-en-cc-main-2024-30-pretrain-2.8.0/v0000/"
@@ -503,9 +503,9 @@ operators:
       output:
         output_key: "refined_trajectory"
 
-  # Stage 5: Trajectory Validation (TrajectoryRuleValidator)
+  # Stage 5: Trajectory Validation (TrajectoryRuleValidatorFilter)
   op_trajectory_validator:
-    type: TrajectoryRuleValidator
+    type: TrajectoryRuleValidatorFilter
     serving: null
     params:
       # 工具定义验证规则
