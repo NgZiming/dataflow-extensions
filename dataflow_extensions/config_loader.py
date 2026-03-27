@@ -546,6 +546,7 @@ class ComponentFactory:
 def class_init(
     self,
     cache_storage,
+    partitions,
     storage,
     media_storage,
     steps: list[str],
@@ -553,7 +554,10 @@ def class_init(
     op_config,
     servings,
 ):
-    super(self.__class__, self).__init__(cache_storage)
+    print("--------------------------------------------")
+    print(partitions)
+    print("--------------------------------------------")
+    super(self.__class__, self).__init__(cache_storage, partitions)
     self.storage = storage
     self.media_storage = media_storage
     self.op_keys = {}
@@ -723,6 +727,7 @@ class PipelineConfigLoader:
         )
         return dyn_pipeline_class_impl(
             cache_storage,
+            self.config.execution.partitions,
             self.config._storage,
             self.config._media_storage,
             self.config.steps,

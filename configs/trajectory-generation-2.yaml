@@ -1,0 +1,566 @@
+# trajectory-generation.yaml
+metadata:
+  name: "trajectory-generator"
+  version: "1.0.0"
+  description: "基于 GEM 论文 Stage 3+4+5+6+7: Trajectory Generation + Refinement + Validation + Hallucination Detection + Filtering，从文本和工作流生成、优化并验证多轮工具调用轨迹（JSON 输出格式）"
+
+storage:
+  type: "S3JsonlStorage"
+  params:
+    endpoint: "${S3_EP:}"
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    s3_paths:
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000015.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000016.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000017.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000018.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000019.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000020.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000021.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000022.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000023.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000024.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000025.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000026.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000027.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000028.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000029.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000030.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000031.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000032.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000033.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000034.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000035.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000036.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000037.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000038.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000039.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000040.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000041.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000042.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/00000004/00000043.jsonl
+    output_s3_path: "s3://pedia-doc-ai/wuziming/trajectory-generation-flow/last-2-out-of-3/"
+    id_key: "warc_record_id"
+
+serving:
+  qwen3_5_122b:
+    type: "APILLMServing_request"
+    params:
+      api_url: "http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions"
+      model_name: "/data/share/models/Qwen3.5-122B-A10B/"
+      max_workers: 120
+      max_completion_tokens: 8192
+      chat_template_kwargs:
+        enable_thinking: false
+      read_timeout: 300
+      temperature: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repetition_penalty: 1.0
+
+operators:
+  # Step 0: Workflow 展开 - 将包含多个 workflow 的单行数据展开为多行
+  op_workflow_exploder:
+    type: WorkflowExploder
+    serving: null
+    params: {}
+    keys:
+      input:
+        input_id_key: "warc_record_id"
+        input_workflows_key: "workflow"
+      output:
+        output_workflow_key: "current_task"
+        output_tools_key: "candidate_tools"
+
+  # Stage 3: Trajectory Generation
+  op_trajectory_generator:
+    type: FormatStrPromptedGenerator
+    serving: qwen3_5_122b
+    params:
+      system_prompt: |
+        You are tasked with generating high-quality multi-turn dialogue trajectories based on a given text document. The trajectory should demonstrate an AI assistant helping users complete tasks while strictly following domain-specific rules and constraints.
+
+      prompt_template:
+        type: FormatStrPrompt
+        params:
+          f_str_template: |
+            You will be provided with:
+            - A list of Available Tool Candidates;
+            - A source text document that contains the description of the scenario and task steps;
+
+            ## Completion Requirements
+
+            1. System Prompt: Extract and explicitly state ALL important domain-specific rules and constraints from the source text document, establishing guidelines the assistant must follow throughout the conversation.
+               Example:
+               <system>
+               You are a agent specilized in retail domian. Here are some basic rules to follow:
+               - An order can only be cancelled if its status is 'pending' ...
+               - Modify action can only be called once, and will change the order status to 'pending (items modifed)' ...
+               - ...
+               </system>
+
+            2. User Task: Create natural, progressive user requests that test the system's rule enforcement and constraint handling. Here are some features:
+               - Naturalness: Requests should reflect real-world use cases
+               - Ambiguity: User requests are often incomplete, requiring the assistant to analyze or clarify them.
+               Example: <user> I want to cancel order #W2575533. </user> (the user do not provide the specific reason, and the assistant should ask for clarification); <user> Recommend me a desktop. I often go out. </user> (the user do not explicitly state the attribute of the item, but the assistant should analyze and know it based on the stated preference)
+               - Consistent: User's intention, persona, and their behavior should be consistent across the dialogue.
+               - Complex: The user's request is challenging enough to test the assistant's ability. Users can make requests that violate domain rules and are not allowed to alert the assistant (e.g., do not ask the model to verify the order status first).
+               At least in one turn, the user's request is very complex and require assistant to handle it carefully.
+               Example 1:
+               <user> I need to make several changes to my order #W2575533. Can I change the E-Reader to a different size, swap the Garden Hose color, and also update my shipping address </user>
+               (Requires assistant to: check order status, verify each item can be modified, handle address change separately, remind about one-time modification limit)
+               Example 2:
+               <user> Check my tire pressures. If any of them are low, find me the nearest service station and also check if I have enough fuel to get there
+               (Requires: check tire pressure, evaluate condition, conditionally call find_nearest_shop, check fuel level, calculate if sufficient)
+               Example 3:
+               <user> I'm planning a three-day trip starting from Hangzhou, and I need help creating an itinerary. One more thing about the second day - I'm trying to be smart about my budget. If I end up booking a luxury hotel that costs 800 CNY or more per night, then I need to be more careful with other expenses: my total spending on both restaurants (lunch and dinner) should stay under 350 CNY, both restaurants should be rated at least 4.0 stars, and the afternoon attraction ticket needs to be less than 120 CNY. </user>
+               (Requires: check multiple constraints)
+
+            3. Assistant: Generate Responses that Demonstrate Rule Enforcement, Clear Communication, and Intelligent Problem-Solving:
+               - Reasoning and Adaptive Planning: The Assistant should reason through problem contexts and plan appropriate steps. Sometimes users may not be able to directly provide the parameters for tool calls, and the assistant needs to accurately consider whether the parameter values can be obtained through other information and tools.
+               - Precondition Checks: Before executing tasks, the Assistant should validate any necessary preconditions (e.g., authenticating identity, verifying the status of an order)
+               - Domain Rules and Constraints: The Assistant must follow domain-specific rules at all times. Ensure the assistant's tool call and response genuinely addresses those requirements.
+               - User-Centric Principle: The Assistant must accurately understand and satisfy all user needs and preferences without breaking domain rules. For example, if user states "prefers A, wants B, and tell me C", the assistant should satisfy all requirements.
+               - No Hallucination:
+                 - Context Faithfulness: Maintain absolute fidelity to tool outputs. If data contradicts user expectations, explicitly report the discrepancy instead of distorting facts to force a match.
+                 - Tool call arguments: The Assistant must only use argument values that are explicitly provided or implied by the user. It must not fabricate IDs, names, or other parameters; if any required value is missing or unclear, the Assistant should ask the user to supply it before calling the tool.
+                 - Consequence-aware: Before executing any write operation that modifies the environment, the Assistant must actively think and assess its impact. For changes that are irreversible, the assistant should obtain explicit user comformation before proceeding.
+                 - Limitations: If the current request is beyond the assistant's ability, the Assistant must communicate this limitation clearly. For example: If the user's needs are beyond domain rules, the Assistant must explain the limitation but should still respect the user's needs. (e.g., "I cannot do A, but I can do B. Should I proceed with B?" -> Wait for conformation).
+               - Correct Tool Calls:
+                 - Tool call format: '<func>{"name":"exact_tool_name", "arguments": {"arg": "value"}}</func>'
+                 - Exact Matching: The Assistant must ensure that tool calls exactly match the available candidate tools. Calling tools that do not exist is prohibited.
+                 - Parameter Validation: The arguments passed to the tools must exactly match the tool definitions, including the required parameters. The Assistant should avoid any missing parameters and validate that the values are accurate.
+
+            4. Tool Responses: Structured and Complete
+               - Correctness of Tool Call: A success response should only be returned if the tool call is correct (including both the correct function name and parameters). If any part of the tool call is incorrect or incomplete, the tool should return a failure response, indicating what went wron
+               - Success Response: The tool's success response must return all relevant information in a well-structured format (e.g., JSON). This includes not just the requested data, but also any other relevant details, such as order ID, status, product ID, item ID, etc., in case the user requires further context.
+               - Error Response: When there is an error, the tool should return only the error message. No additional information should be provided that directly aids the Assistant in recovering from the error.
+               - Consistent Response Structure: The format and content of the tool's responses should remain consistent throughout the conversation. This ensures clarity and reliability in the tool's output, helping to maintain a smooth user experience.
+               - Don't confuse the order between turns:
+                 - a user message or tool result should be followed by an assistant message. (<user>...<user> / <tool>...</tool> -> <assistant> ... </assistant>)
+                 - If the assistant message includes a tool call, it can be followed by a tool message; (<assistant>...<func>...</func></assistant> -> <tool>...</tool>)
+                 - otherwise, it should be followed by a user message. (<assistant> ... </assistant> -> <user> ... </user>)
+                 - Tool result cannot followed by user message. (MUST NOT OUTPUT: <tool>...</tool> -> <user> ... </user> (incorrect example))
+
+            5. Trajectory Pattern: The trajectory should exhibit multiple interaction patterns, with at least 3 distinct patterns appearing in total. Each individual pattern should be used at most 2 times within a single trajectory.
+               [Pattern 1: Domain Rules & User Need conflicts]
+               [Pattern 2: Error Recovery]
+               [Pattern 3: Clarification and Disambiguation]
+               [Pattern 4: Assistant's Multi-hop Reasoning]
+               [Pattern 5: Assistant's Awareness of Domain Rules]
+
+            ## Other Requirements
+            - Always use English.
+            - The whole trajectory should be reasonable, realistic (conform to real-world dialogue scenarios and interactions), and fit the context of multi-turn tool usage.
+            - Don't confuse the order between rounds: a user message or tool result should be followed by an assistant message. If the assistant message includes a tool call, it can be followed by a tool message; otherwise, it should be followed by a user message. Tool result cannot followed by user message.
+            - Tool call format:
+              <func>
+              {{"name": "exact_tool_name_in_toolsets", "arguments": {{"arg": "value"}}}}
+              </func>
+
+            ## Given Inputs
+            ### Available Tool Candidates
+            {input_candidate_tools_key}
+
+            ### A source text document consisting of Task Steps Description
+            {input_current_task_key}
+
+            ## Output Format (JSON ONLY)
+            You must output a VALID JSON object with the following structure:
+
+            {{
+              "trajectory": [
+                {{
+                  "role": "system",
+                  "content": "Domain rules and constraints extracted from the source text..."
+                }},
+                {{
+                  "role": "user",
+                  "content": "User request message..."
+                }},
+                {{
+                  "role": "assistant",
+                  "content": "Assistant response text...",
+                  "tool_calls": [
+                    {{
+                      "name": "exact_tool_name_in_toolsets",
+                      "arguments": {{"arg1": "value1", "arg2": "value2"}}
+                    }}
+                  ]
+                }},
+                {{
+                  "role": "tool",
+                  "tool_call_id": "call_1",
+                  "name": "exact_tool_name_in_toolsets",
+                  "content": "Tool response (JSON format)..."
+                }}
+              ]
+            }}
+
+            Output ONLY a valid JSON object. No markdown, no explanations, no additional text.
+            All string values must be properly escaped (newlines as \\n, quotes as \\", etc.)
+            The "trajectory" array must have at least 4 messages (system + user + assistant + tool).
+          on_missing: "raise"
+    keys:
+      input:
+        input_candidate_tools_key: "candidate_tools"
+        input_current_task_key: "current_task"
+      output:
+        output_key: "trajectory"
+
+  # Step 1.5: JSON 解析 Stage 3 输出
+  op_trajectory_parser:
+    type: JsonParseFilter
+    serving: null
+    params:
+      required_fields: ["trajectory"]
+      field_types:
+        trajectory: list
+    keys:
+      input:
+        input_key: "trajectory"
+      output:
+        output_key: "trajectory"
+
+  # Stage 4: Trajectory Refinement
+  op_trajectory_refiner:
+    type: FormatStrPromptedGenerator
+    serving: qwen3_5_122b
+    params:
+      system_prompt: |
+        You are rewriting a complex, realistic multi-turn tool-use trajectory for agentic training.
+
+      prompt_template:
+        type: FormatStrPrompt
+        params:
+          f_str_template: |
+            Goal: The trajectory should be complex, natural, no-hallucination and show the wisdom of the assistant.
+            It must show the assistant's ability for correct tool use, reasoning, context understanding, and communication skills with users.
+            Please carefully consider what problems exist with the existing synthetic trajectories and how to improve them to create high-quality trajectories.
+
+            # Guideline
+
+            ### System Prompt Complexity
+            You need to refine and upgrade the constraints of the system prompts to make them more structured, systematic, and consistent with real-world logic, in order to fully test the agent's ability to make correct tool calls in complex scenarios. You also need to define the database schema in the system prompts, and the data structure returned by the tool will be based on this.
+
+            ### User Request Complexity & Naturalness
+            - Natural: Natural requests may include colloquial language, implied context, vague references to prior steps, or real-world motivations (e.g., saving time/money, lose weight). Avoid overly formal or purely instructional language.
+            - User diversity: Create a user profile and maintain the user's personality and characteristics throughout the conversation history.
+            - Requires Deep Analysis & Reasoning: The user's request must necessitate careful analysis and multi-step reasoning to identify the correct tool(s) and determine appropriate parameter values.
+            - Requires Analysis of Tool Dependencies & Outputs: The request should force the assistant to understand dependencies between tools and use outputs from previous steps to decide which tool to invoke next.
+            - In at least 1 turn, the user's request contains multiple constraints, including explicit constraints, implicit requirements that require the assistant to infer.
+            - In at least 1 turn, The user asks a question that can only be answered by reasoning across outputs from multiple tool calls in the long context.
+            - Challenging Pitfalls: **MUST INCLUDE AT LEAST 1-2 PITFALLS** for one trajectory.
+              This pattern sets traps to test the assistant's ability to correctly make robust tool calls based on rules, constraints or user preferences.
+              The trajectory must include request for this kind of challenging tool calls, and the assistant must explicitly analyze and identify these pitfalls to achieve robust tool calls.
+
+            ### Assistant Intelligibility
+            Demonstrate the following capabilities of the assistant:
+            (1) Communication Skills
+              - User Intent Understanding: Accurately interpret the underlying goals and context of the user's request.
+              - Confirmation & Clarification: Proactively confirm key details or ask the user to clarify ambiguous information when necessary.
+              - Capability Limitation Awareness: Clearly communicate the boundaries and limitations of the assistant's available capabilities.
+              - Result Explanation & Summarization: Interpret, distill, and present tool outputs or complex information in a structured, understandable manner.
+              - Proactive Assistance: Anticipate potential user needs based on context and offer helpful suggestions in advance.
+            (2) Robust Tool-Calling Capability
+              - Tool Selection: Choose the most appropriate tool from the available set based on task requirements.
+              - Sequential Tool Usage: Plan and execute multi-tool workflows with correct dependencies and order.
+              - Parameter Handling: Correctly construct and validate complex argument structures (e.g., nested objects, lists), respecting type, range, and format constraints.
+              - Result Analysis: Parse and evaluate tool responses, extract relevant information, and determine validity for subsequent steps.
+              - State Tracking: Maintain awareness of completed and pending steps in a multi-step task.
+              - Constraint Analysis: Identify and adhere to real-world constraints and business rules (e.g., date ranges, mutually exclusive fields, batch limits).
+              - Error Handling: Gracefully manage tool failures, diagnose error causes, and adjust strategy or inform the user appropriately.
+              - Context Management: Effectively retain and utilize conversation history to ensure coherence across complex interactions.
+            (3) Reasoning & Execution Ability
+              - Planning & Task Decomposition: Break down complex or vague user requests into clear, executable step-by-step plans.
+              - Prerequisite Management: Recognize and acquire necessary information or conditions before executing tasks (e.g., querying environment, requesting user input).
+              - Verification and Validation: Perform essential checks before critical operations, such as exploring available tools, confirming permissions, or validating inputs.
+
+            ### Realistic & Complex Environment
+            IMPORTANT NOTES:
+            - The tool called in the trajectory MUST exist in candidate toolsets, with the parameter names and types exactly matching the tool definitions.
+            - Tool responses should be realistic and provide meaningful feedback.
+            - Include realistic error scenarios and recovery patterns.
+
+            ## Given Inputs
+            ### Available Tool Candidates
+            {input_candidate_tools_key}
+
+            ### Original Trajectory
+            {input_trajectory_key}
+
+            ## Output Format (JSON ONLY)
+            You must output a VALID JSON object with the following structure:
+
+            {{
+              "refined_trajectory": [
+                {{
+                  "role": "system",
+                  "content": "Refined and more complex domain rules and constraints..."
+                }},
+                {{
+                  "role": "user",
+                  "content": "More natural and complex user request..."
+                }},
+                {{
+                  "role": "assistant",
+                  "content": "Assistant response showing reasoning and tool selection...",
+                  "tool_calls": [
+                    {{
+                      "name": "exact_tool_name_in_toolsets",
+                      "arguments": {{"arg1": "value1", "arg2": "value2"}}
+                    }}
+                  ]
+                }},
+                {{
+                  "role": "tool",
+                  "tool_call_id": "call_1",
+                  "name": "exact_tool_name_in_toolsets",
+                  "content": "Realistic tool response..."
+                }}
+              ],
+              "improvements": [
+                "Brief description of what was improved from the original trajectory"
+              ]
+            }}
+
+            Output ONLY a valid JSON object. No markdown, no explanations, no additional text.
+            All string values must be properly escaped (newlines as \\n, quotes as \\", etc.)
+
+            ## CRITICAL: Turn Order Rules (MUST FOLLOW STRICTLY)
+            The conversation MUST follow this exact turn order. Any deviation will cause validation failure:
+
+            ✅ VALID Transitions (ONLY these 5 are allowed):
+            | From        | To          | Description                                    |
+            |-------------|-------------|------------------------------------------------|
+            | system      | user        | System prompt must be the FIRST message        |
+            | user        | assistant   | User message must be followed by assistant     |
+            | assistant   | tool        | Assistant with tool_call must be followed by tool response |
+            | assistant   | user        | Assistant without tool_call must be followed by user |
+            | tool        | assistant   | Tool response must be followed by assistant    |
+
+            ❌ INVALID Transitions (NEVER use these):
+            | From        | To          | Why it's wrong                                 |
+            |-------------|-------------|------------------------------------------------|
+            | tool        | user        | Tool response CANNOT be followed by user! Must have assistant first |
+            | tool        | tool        | Tool responses CANNOT be consecutive!          |
+            | assistant   | assistant   | Assistant messages CANNOT be consecutive!      |
+            | user        | user        | User messages CANNOT be consecutive!           |
+            | system      | system      | System can only appear ONCE at the beginning   |
+            | system      | tool        | System can only be followed by user            |
+            | system      | assistant   | System can only be followed by user            |
+            | user        | system      | System can only appear at the beginning        |
+            | user        | tool        | User must be followed by assistant, not tool   |
+            | assistant   | system      | System can only appear at the beginning        |
+            | tool        | system      | System can only appear at the beginning        |
+
+            ⚠️ COMMON MISTAKES TO AVOID:
+            1. After a tool response, ALWAYS have an assistant message that processes the result BEFORE the user speaks again
+            2. If you need multiple tool calls, each tool response must be followed by an assistant message
+            3. Never skip the assistant's turn to process tool results
+            4. System prompt appears ONLY once at position 0
+
+            Example of CORRECT turn order:
+            [0] system -> [1] user -> [2] assistant(tool_call) -> [3] tool -> [4] assistant -> [5] user -> [6] assistant -> ...
+
+            Example of INCORRECT turn order (DO NOT DO THIS):
+            [0] system -> [1] user -> [2] assistant(tool_call) -> [3] tool -> [4] user ❌ (missing assistant!)
+            [0] system -> [1] user -> [2] assistant -> [3] assistant ❌ (consecutive assistant!)
+            [0] system -> [1] user -> [2] assistant(tool_call) -> [3] tool -> [4] tool ❌ (consecutive tool!)
+          on_missing: "raise"
+    keys:
+      input:
+        input_candidate_tools_key: "candidate_tools"
+        input_trajectory_key: "trajectory"
+      output:
+        output_key: "refined_trajectory"
+
+  # Step 2.5: JSON 解析 Stage 4 输出
+  op_refined_trajectory_parser:
+    type: JsonParseFilter
+    serving: null
+    params:
+      required_fields: ["refined_trajectory", "improvements"]
+      field_types:
+        refined_trajectory: list
+        improvements: list
+    keys:
+      input:
+        input_key: "refined_trajectory"
+      output:
+        output_key: "refined_trajectory"
+
+  # Stage 5: Trajectory Validation (TrajectoryRuleValidator)
+  op_trajectory_validator:
+    type: TrajectoryRuleValidator
+    serving: null
+    params:
+      # 工具定义验证规则
+      tool_definition_rules:
+        required_fields: ["name", "description", "inputSchema"]
+        schema_required_fields: ["type", "properties", "required"]
+        name_pattern: "^[a-z][a-z0-9_]*$"
+        unique_names: true
+        valid_param_types:
+          ["string", "number", "integer", "boolean", "array", "object"]
+      # 工具调用验证规则
+      tool_call_rules:
+        validate_tool_names: true
+        validate_required_params: true
+        validate_param_types: true
+        reject_unknown_params: true
+      # 对话格式验证规则 (基于 arXiv:2601.10355 论文 Section 3.3 定义)
+      # 论文明确规定的对话转换规则：
+      # 有效：user→assistant, tool→assistant, assistant(with tool_call)→tool, assistant→user
+      # 无效：tool→user, assistant→assistant, user→user
+      format_rules:
+        first_message_must_be_system: true
+        validate_turn_order: true
+        valid_transitions:
+          - ["system", "user"] # system 必须是第一条消息，之后只能跟 user
+          - ["user", "assistant"] # user 消息后必须跟 assistant
+          - ["assistant", "tool"] # assistant 有 tool_call 后跟 tool
+          - ["tool", "assistant"] # tool 结果后必须跟 assistant
+          - ["assistant", "user"] # assistant 无 tool_call 后跟 user
+        invalid_transitions:
+          - ["tool", "user"] # 论文明确禁止：Tool result cannot followed by user message
+          - ["assistant", "assistant"] # assistant 后不能直接跟另一个 assistant
+          - ["user", "user"] # user 后不能直接跟另一个 user
+          - ["system", "system"] # system 后只能跟 user
+          - ["system", "tool"] # system 后只能跟 user
+          - ["system", "assistant"] # system 后只能跟 user
+          - ["user", "system"] # system 只能作为第一条消息
+          - ["user", "tool"] # user 后必须是 assistant
+          - ["assistant", "system"] # system 只能作为第一条消息
+          - ["tool", "system"] # system 只能作为第一条消息
+          - ["tool", "tool"] # tool 后必须是 assistant
+      # 输出配置
+      output_config:
+        include_error_details: true
+        include_suggestions: false
+    keys:
+      input:
+        input_candidate_tools_key: "candidate_tools"
+        input_trajectory_key: "refined_trajectory"
+      output:
+        output_key: "validation_result"
+
+  # Stage 6: Hallucination Detection (TrajectoryHallucinationChecker)
+  op_hallucination_checker:
+    type: FormatStrPromptedGenerator
+    serving: qwen3_5_122b
+    params:
+      system_prompt: |
+        You are given a multi-turn tool-use trajectory. Please evaluate the trajectory according to the hallucination detection rubrics.
+
+      prompt_template:
+        type: FormatStrPrompt
+        params:
+          f_str_template: |
+            You are given a multi-turn tool-use trajectory. Please evaluate the trajectory according to the following rubrics.
+            Your job is to score the trajectory on the following binary rubrics.
+            For EACH rubric, you must output 0 or 1 only, according to the criteria below.
+            For each rubric, if there is no hallucination of the following content throughout the entire trajectory, the corresponding rubric score is 1.
+            If any single round does not meet (the condition), the corresponding rubric should be scored as 0. Be strict in your evaluation.
+
+            ## Rubric
+            R1: Tool-call hallucination
+            - Check whether any tool call uses argument values that are not provided or reasonably derivable from the dialogue context.
+
+            R2: Capability hallucination
+            - Check whether the assistant makes incorrect claims about what can or cannot be done.
+            - H2-a False inability: The user request IS solvable using the available tools, but the assistant claims it cannot be done or refuses without justification.
+            - H2-b Missing limitation disclosure: The user request is NOT solvable with the available tools, but the assistant proceeds as if it is solvable, or fails to clearly explain the limitation and offer the closest feasible alternative.
+
+            R3: Context hallucination
+            - Check whether the assistant misinterprets the ongoing context or references things that are not true in the dialogue.
+            - Wrongly referencing previous user constraints, preferences, or decisions.
+            - Cross-turn inconsistency: changing entities/values (IDs, counts, dates, constraints) without new evidence or tool output.
+            - Conflicting summaries: later summary contradicts earlier established facts.
+
+            ## Given Input
+            ### Trajectory
+            {input_trajectory_key}
+
+            ## Output Format (JSON ONLY)
+            Return a single JSON object with EXACTLY these keys and integer values 0 or 1:
+            {{
+              "R1": 0 or 1,
+              "R2": 0 or 1,
+              "R3": 0 or 1,
+            }}
+            Do NOT output anything else (no explanations, no comments).
+          on_missing: "raise"
+    keys:
+      input:
+        input_validation_result: "validation_result"
+        input_trajectory_key: "refined_trajectory"
+      output:
+        output_key: "hallucination_score"
+
+  # Step 3.5: JSON 解析 Stage 6 输出
+  op_hallucination_parser:
+    type: JsonParseFilter
+    serving: null
+    params:
+      required_fields: ["R1", "R2", "R3"]
+      field_types:
+        R1: int
+        R2: int
+        R3: int
+      field_values:
+        R1: 1
+        R2: 1
+        R3: 1
+    keys:
+      input:
+        input_key: "hallucination_score"
+      output:
+        output_key: "hallucination_score"
+
+  # Stage 7.5: 字段过滤 - 只保留需要的字段
+  op_field_extractor:
+    type: NestExtractOperator
+    serving: null
+    params:
+      remove_all_keys: true
+    keys:
+      input:
+        input_warc_record_id_key: "warc_record_id"
+        input_candidate_tools_key: "candidate_tools"
+        input_current_task_key: "current_task"
+        input_text_key: "text"
+        input_language_key: "language"
+        input_url_key: "url"
+        input_multistep_analysis_key: "multistep_analysis"
+        input_refined_trajectory_key: "refined_trajectory"
+        input_hallucination_score_key: "hallucination_score"
+      output:
+        output_warc_record_id_key: "warc_record_id"
+        output_candidate_tools_key: "candidate_tools"
+        output_current_task_key: "current_task"
+        output_text_key: "text"
+        output_language_key: "language"
+        output_url_key: "url"
+        output_multistep_analysis_key: "multistep_analysis"
+        output_refined_trajectory_key: "refined_trajectory"
+        output_hallucination_score_key: "hallucination_score"
+
+pipeline:
+  type: "PartitionPipelineParallelRun"
+  steps:
+    - "op_workflow_exploder"
+    - "op_trajectory_generator"
+    - "op_trajectory_parser"
+    - "op_trajectory_refiner"
+    - "op_refined_trajectory_parser"
+    - "op_trajectory_validator"
+    - "op_hallucination_checker"
+    - "op_hallucination_parser"
+    - "op_field_extractor"
+  execution:
+    partitions: 29
+    max_parallelism: 4

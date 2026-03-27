@@ -5,15 +5,15 @@ metadata:
   description: "从文本数据中过滤和提取多步操作/工具调用数据"
 
 storage:
-  type: "S3JsonlStorage"
+  type: "S3Storage"
   params:
     endpoint: "${S3_EP:}"
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
     s3_paths:
       # - "s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/test.jsonl"
-      - s3://pedia-doc-ai/wuziming/ST-20250304-en-cc-main-2013-20-pretrain-2.8.0/
-    output_s3_path: "s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature/"
+      - s3://pedia-doc-ai/wuziming/ST-20250304-en-cc-main-2013-20-pretrain-2.8.0/CC-MAIN-2013-20-part-00000.jsonl
+    output_s3_path: "s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/high-temperature-3/"
     id_key: "warc_record_id"
 
 serving:
@@ -22,7 +22,7 @@ serving:
     params:
       api_url: "http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions"
       model_name: "/data/share/models/Qwen3.5-122B-A10B/"
-      max_workers: 100
+      max_workers: 120
       max_completion_tokens: 8192
       chat_template_kwargs:
         enable_thinking: false
@@ -168,5 +168,5 @@ pipeline:
     - "op_workflow_extractor"
     - "op_workflow_parser"
   execution:
-    partitions: 43
-    max_parallelism: 1
+    partitions: 10
+    max_parallelism: 4
