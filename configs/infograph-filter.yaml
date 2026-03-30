@@ -1,0 +1,237 @@
+# infographic-filter 内容过滤 Pipeline
+# ==============================
+# 功能：总结 → Topic 抽取 → 打分过滤 → 信息图适配度评估
+
+metadata:
+  name: "infographic-filter"
+  version: "1.0.0"
+  description: "对正文内容进行总结、Topic 抽取和打分过滤，筛选适合生成信息图的数据，必须包含正文内容、id"
+
+data_source:
+  type: "S3DataSource"
+  params:
+    endpoint: "${S3_EP:}"
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    s3_paths:
+      - s3://shared-base-data/datasets/lm2.8_base_data/cn/ST-20241128-cn-zh-baike-teen-pretrain-2.5.0/
+    format_type: "jsonl"
+
+# ------------------- Storage 配置 -------------------
+storage:
+  type: "S3Storage"
+  params:
+    endpoint: "${S3_EP:}"
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    output_s3_path: "s3://shared-base-data/xiejinkun/lm-26-attr/yaml_temp_v3/v1/"
+    id_key: "id"
+    cache_type: "jsonl"
+
+
+# ------------------- LLM Serving 配置 -------------------
+serving:
+  qwen3_5_122b:
+    type: "APILLMServing_request"
+    params:
+      api_url: "http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions"
+      model_name: "/data/share/models/Qwen3.5-122B-A10B/"
+      max_workers: 120
+      max_completion_tokens: 8192
+      chat_template_kwargs:
+        enable_thinking: false
+      read_timeout: 300
+      temperature: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repetition_penalty: 1.0
+
+# ------------------- Operators 配置 -------------------
+operators:
+  # Step 1: 内容总结 - 如果 content 过长则总结（中文 3000 token，英文 6000 token）
+  op_summarize:
+    type: FormatStrPromptedGenerator
+    serving: qwen3_5_122b
+    params:
+      prompt_template:
+        type: FormatStrPrompt
+        params:
+          f_str_template: |
+            你是专业的内容总结专家。根据以下规则处理输入内容：
+            
+            ### 处理规则
+            1. 如果内容长度 ≤ 3000 中文 token（或 ≤ 6000 英文 token）：原样输出
+            2. 如果内容长度 > 阈值：生成精简总结，保留核心信息
+            3. 总结要求：
+              - 保留关键事实、数据、观点
+              - 删除冗余描述和重复内容
+              - 保持原文逻辑结构
+              - 输出纯文本，不要添加额外说明
+            
+            ### 输出格式
+            只输出处理后的文本内容，不要包含任何 JSON 包装或额外说明。
+            输入内容：
+            {input_content_key}
+    keys:
+      input:
+        input_content_key: "content"
+      output:
+        output_key: "summarize"
+
+  # Step 2: Topic 抽取 - 提取主题和分类
+  op_topic_extract:
+    type: FormatStrPromptedGenerator
+    serving: qwen3_5_122b
+    params:
+      prompt_template:
+        type: FormatStrPrompt
+        params:
+          f_str_template: |
+            **可选分类体系：**
+
+            - 科学科普：天文地理 | 物理化学 | 生物医学 | 环境生态 | 科学技术
+            - 技术科技：人工智能 | 编程开发 | 软件应用 | 硬件数码 | 网络安全
+            - 医疗健康：疾病预防 | 营养健康 | 心理健康 | 中医养生 | 健身运动
+            - 教育学习：学习方法 | 学科知识 | 考试培训 | 儿童教育 | 职业教育
+            - 生活日常：家居生活 | 美食烹饪 | 旅行出游 | 购物消费 | 宠物植物
+            - 文化艺术：文学作品 | 艺术审美 | 历史文化 | 音乐影视 | 创意设计
+            - 社会时事：新闻资讯 | 政策法规 | 法律法规 | 社会现象 | 国际关系
+            - 商业财经：宏观经济 | 投资理财 | 创业职场 | 企业管理 | 市场营销
+            - 娱乐休闲：电子游戏 | 动漫二次元 | 明星娱乐 | 体育运动 | 兴趣爱好
+            - 设计美学：平面设计 | 室内设计 | 服装设计 | 摄影艺术 | 建筑空间
+            - 亲子育儿：儿童教育 | 亲子活动 | 育儿经验 | 儿童健康 | 家庭教育
+            - 时尚美妆：时尚穿搭 | 美妆护肤 | 发型造型 | 奢侈品 | 潮流趋势
+            - 宗教哲学：宗教信仰 | 哲学思想 | 心灵成长 | 冥想禅修 | 人生智慧
+            - 农业食品：农业生产 | 食品加工 | 食品安全 | 农业科技 | 饮食文化
+            - 能源环保：可再生能源 | 环境保护 | 可持续发展 | 气候变化 | 绿色生活
+            - 交通物流：公共交通 | 物流运输 | 汽车摩托 | 航空铁路 | 出行服务
+            - 军事国防：军事装备 | 国防安全 | 战争历史 | 军事战略 | 武器装备
+            - 体育竞技：足球篮球 | 网球高尔夫 | 游泳田径 | 极限运动 | 电子竞技
+            - 其他：无法归类
+
+            **任务要求：**
+            1. **topic** - 用一句话概括核心主题（15-30 字），具体、有信息量
+            2. **category** - 从上面分类中选择最合适的**一级分类**
+            3. **subcategory** - 如果可能，选择更具体的**二级子类**
+
+            **输出格式（仅输出 JSON，不要其他文字）：**
+            {{"topic": "提取的主题", "category": "一级分类", "subcategory": "二级子类"}}
+
+            **输入内容：**
+            {input_content_key}
+    keys:
+      input:
+        input_content_key: "summarize"
+      output:
+        output_key: "topic_json"
+
+  # Step 2.5: Topic JSON 解析验证
+  op_topic_parse:
+    type: JsonParseFilter
+    serving: null
+    params:
+      required_fields: ["topic", "category", "subcategory"]
+      field_types:
+        topic: "str"
+        category: "str"
+        subcategory: "str"
+    keys:
+      input:
+        input_key: "topic_json"
+      output:
+        output_key: "topic_format"
+
+  # Step 3: 信息图适配度打分
+  op_score:
+    type: FormatStrPromptedGenerator
+    serving: qwen3_5_122b
+    params:
+      prompt_template:
+        type: FormatStrPrompt
+        params:
+          f_str_template: |
+            你是信息图适配度评估专家，只输出合法 JSON。
+
+            ### 适合生成信息图的标准（满足任意一项即可）
+            1. 数据统计：含数字、占比、排名、趋势等量化内容
+            2. 分类归纳：按属性平级分类，可横向对比
+            3. 层次架构：有整体 - 局部、包含、层级、树状结构
+            4. 流程步骤：有先后顺序、环节流转、执行步骤
+            5. 对比差异：多方优劣、异同点、参数对照
+            6. 时间线/里程碑：按时间有序展开的事件
+            7. 清单总结：要点、技巧、注意事项、干货提炼
+            8. 概念定义：术语解释、原理说明、概念拆解
+            9. 因果逻辑：原因 - 结果、问题 - 对策、逻辑推导
+            10. 用户画像：人群特征、标签、行为、场景归类
+            11. 地理空间：地域数据、位置分布、区位关系
+            12. 原理机制：内部结构、运作流程、功能拆解
+            13. 象限矩阵：双轴分析、四象限定位、对比归类
+
+            ### 不适合生成信息图（score=0）
+            纯叙事、抒情、新闻记叙、碎片化随笔、空泛观点、无结构化信息。
+
+            ### 输出
+            - score：0-5 分，0=不适合，越高越适合
+            - reason：一句话说明评分原因
+
+            只输出纯 JSON，无任何多余内容。
+            输入内容：
+            {input_content_key}
+    keys:
+      input:
+        input_content_key: "summarize"
+      output:
+        output_key: "score_json"
+
+  # Step 3.5: Score JSON 解析验证
+  op_score_parse:
+    type: JsonParseFilter
+    serving: null
+    params:
+      required_fields: ["score", "reason"]
+      field_types:
+        score: "int"
+        reason: "str"
+      field_ranges:
+        score: [1, 5]
+    keys:
+      input:
+        input_key: "score_json"
+      output:
+        output_key: "score_format"
+
+  # Step 5: 合并所有输出字段
+  op_merge:
+    type: NestExtractOperator
+    serving: null
+    params:
+      remove_all_keys: true
+    keys:
+      input:
+        input_id_key: "id"
+        input_content_key: "content"
+        input_summarize_key: "summarize"
+        input_topic_key: "topic_format"
+        input_score_key: "score_format"
+      output:
+        output_id_key: "id"
+        output_content_key: "content"
+        output_summarize_key: "summarize"
+        output_topic_key: "topic_format"
+        output_score_key: "score_format"
+
+# ------------------- Pipeline 配置 -------------------
+pipeline:
+  type: "PartitionPipelineParallelRun"
+  steps:
+    - "op_summarize"
+    - "op_topic_extract"
+    - "op_topic_parse"
+    - "op_score"
+    - "op_score_parse"
+    - "op_merge"
+  execution:
+    partitions: 10
+    max_parallelism: 4
