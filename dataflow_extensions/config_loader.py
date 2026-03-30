@@ -52,6 +52,10 @@ SERVING_REGISTRY = {
         "dataflow.serving.api_vlm_serving_openai",
         "APIVLMServing_openai",
     ),
+    "CLIOpenClawServing": (
+        "dataflow.serving.cli_openclaw_serving",
+        "CLIOpenClawServing",
+    ),
 }
 
 PROMPT_REGISTRY = {
