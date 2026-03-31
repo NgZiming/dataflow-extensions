@@ -58,6 +58,14 @@ SERVING_REGISTRY = {
     ),
 }
 
+# CLIOpenClawServing 默认配置
+CLIOpenClawServing_DEFAULTS = {
+    "agent_id": "main",
+    "max_workers": 4,
+    "timeout": 300,
+    "create_if_missing": True,
+}
+
 PROMPT_REGISTRY = {
     "FormatStrPrompt": ("dataflow.prompts.core_text", "FormatStrPrompt"),
     "CodeQualityEvaluatorPrompt": (
@@ -477,6 +485,12 @@ class ComponentFactory:
         if media_storage and "media_storage" not in constructor_params:
             constructor_params["media_storage"] = media_storage
 
+        # CLIOpenClawServing 特殊处理：应用默认配置
+        if config.type == "CLIOpenClawServing":
+            for key, default_value in CLIOpenClawServing_DEFAULTS.items():
+                if key not in constructor_params:
+                    constructor_params[key] = default_value
+
         return serving_class(**constructor_params)
 
     @staticmethod
@@ -662,7 +676,7 @@ class PipelineConfigLoader:
                 "endpoint": self.config.storage.params.get("endpoint"),
                 "ak": self.config.storage.params.get("ak"),
                 "sk": self.config.storage.params.get("sk"),
-                "cache_file": f"{self.config.storage.params.get('output_s3_path', '')}_PROGRESS.txt",
+                "cache_file": f"{self.config.storage.params.get('output_s3_path', '')}_PROGRESS.json",
             }
         else:
             cache_storage_type = "FileCacheStorage"
