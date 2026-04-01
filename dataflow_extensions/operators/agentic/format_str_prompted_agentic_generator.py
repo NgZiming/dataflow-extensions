@@ -42,8 +42,8 @@ class FormatStrPromptedAgenticGenerator(OperatorABC):
     def run(
         self,
         storage: DataFlowStorage,
+        input_files_data_key: str,
         output_key: str = "generated_content",
-        input_files_data_key: str = None,
         **input_keys: Any,
     ):
         """
@@ -78,37 +78,31 @@ class FormatStrPromptedAgenticGenerator(OperatorABC):
         self.logger.info(f"Prepared {len(llm_inputs)} prompts for LLM generation.")
 
         # 如果有 input_files_data_key，从 storage 读取文件数据
-        input_files_data = None
-        if input_files_data_key:
-            # 读取 FileContextGenerator 输出的文件内容数据
-            # 格式：[{output_key: {filename: content_data}}, ...]
-            input_files_data = []
-            for idx, row in dataframe.iterrows():
-                if input_files_data_key in row and isinstance(row[input_files_data_key], dict):
-                    input_files_data.append(row[input_files_data_key])
-                else:
-                    input_files_data.append({})
+        input_files_data = []
+        # 读取 FileContextGenerator 输出的文件内容数据
+        # 格式：[{output_key: {filename: content_data}}, ...]
+        for idx, row in dataframe.iterrows():
+            if input_files_data_key in row and isinstance(
+                row[input_files_data_key], dict
+            ):
+                input_files_data.append(row[input_files_data_key])
+            else:
+                input_files_data.append({})
 
         # Generate content using the CLIOpenClawServing
-        if input_files_data:
-            generated_outputs = self.llm_serving.generate_from_input(
-                user_inputs=llm_inputs,
-                system_prompt=self.system_prompt,
-                json_schema=self.json_schema,
-                input_files_data=input_files_data,
-            )
-        else:
-            generated_outputs = self.llm_serving.generate_from_input(
-                user_inputs=llm_inputs,
-                system_prompt=self.system_prompt,
-                json_schema=self.json_schema,
-            )
+        generated_outputs = self.llm_serving.generate_from_input(
+            user_inputs=llm_inputs,
+            system_prompt=self.system_prompt,
+            json_schema=self.json_schema,
+            input_files_data=input_files_data,
+        )
 
         dataframe[self.output_key] = generated_outputs
         dataframe[f".prompt.system.{self.output_key}"] = self.system_prompt
         dataframe[f".prompt.user.{self.output_key}"] = llm_inputs
 
-        output_file = self.storage.write(dataframe)
+        self.storage.write(dataframe)
+
         return output_key
 
     @staticmethod
@@ -120,19 +114,19 @@ class FormatStrPromptedAgenticGenerator(OperatorABC):
                 "结合输入数据中的字段自动构造完整提示词并调用 CLIOpenClawServing 生成结果。\n\n"
                 "与 FormatStrPromptedGenerator 的区别：\n"
                 "- 只能使用 CLIOpenClawServing\n"
-                "- 支持 input_files_data_key 参数，用于传递文件内容数据\n\n"
+                "- 支持 input_files_data_key 参数，用于传递 FileContextGenerator 合成的文件内容数据\n\n"
                 "输入参数：\n"
                 "- llm_serving：CLIOpenClawServing 服务对象\n"
                 "- prompt_template：提示词模板对象（StrFormatPrompt 或 DIYPromptABC）\n"
                 "- input_keys：输入字段映射字典\n"
                 "- output_key：输出生成内容字段名\n"
-                "- input_files_data_key：可选，FileContextGenerator 输出的 key\n\n"
+                "- input_files_data_key：FileContextGenerator 的输出 key，用于读取合成的文件数据\n\n"
                 "输出参数：\n"
                 "- 包含生成结果的新 DataFrame\n"
                 "- 返回输出字段名，以便后续算子引用\n\n"
                 "使用场景：\n"
                 "适用于需要通过模板化提示构建多样输入、批量生成文本内容，"
-                "且需要结合合成文件数据的场景。"
+                "且需要结合 FileContextGenerator 合成文件数据的场景。"
             )
         elif lang == "en":
             return (
@@ -141,18 +135,18 @@ class FormatStrPromptedAgenticGenerator(OperatorABC):
                 "to automatically construct full prompts from input data fields and generate outputs via CLIOpenClawServing.\n\n"
                 "Differences from FormatStrPromptedGenerator:\n"
                 "- Only supports CLIOpenClawServing\n"
-                "- Supports input_files_data_key parameter for passing file content data\n\n"
+                "- Supports input_files_data_key parameter to pass synthetic file data from FileContextGenerator\n\n"
                 "Input Parameters:\n"
                 "- llm_serving: CLIOpenClawServing object\n"
                 "- prompt_template: Prompt template object (StrFormatPrompt or DIYPromptABC)\n"
                 "- input_keys: Dictionary mapping DataFrame column names to template fields\n"
                 "- output_key: Field name for generated content\n"
-                "- input_files_data_key: Optional, key for FileContextGenerator output\n\n"
+                "- input_files_data_key: Output key from FileContextGenerator for reading synthetic file data\n\n"
                 "Output Parameters:\n"
                 "- DataFrame containing generated outputs\n"
                 "- Returns the output field name for downstream operator reference\n\n"
                 "Use Case:\n"
-                "Ideal for tasks requiring templated prompt-driven generation with synthetic file data."
+                "Ideal for tasks requiring templated prompt-driven generation with synthetic file data from FileContextGenerator."
             )
         else:
             return "FormatStrPromptedAgenticGenerator generates text based on templated prompts using CLIOpenClawServing."
