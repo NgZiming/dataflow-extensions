@@ -1,0 +1,82 @@
+# openclaw-trajectory-generate.yaml
+metadata:
+  name: "openclaw-trajectory-generate"
+  version: "1.0.0"
+  description: "从文本数据中过滤和提取多步操作/工具调用数据"
+
+# ==================== 数据源（单个） ====================
+data_source:
+  type: "FileDataSource"
+  params:
+    paths:
+      - /data/wuziming/toolcall-extractor-flow/output/ST-20250304-en-cc-main-2024-30-pretrain-2.8.0/v0000/step_00000013/part_00000001.parquet
+    format_type: "parquet"
+
+# ==================== 存储（单个） ====================
+storage:
+  type: "S3Storage"
+  params:
+    endpoint: "http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/"
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    output_s3_path: "s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/output/test-openclaw/v0000/"
+    id_key: "warc_record_id"
+    cache_type: "jsonl"
+
+# ==================== Serving ====================
+serving:
+  qwen3_5_122b:
+    type: "APILLMServing_request"
+    params:
+      api_url: "http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions"
+      model_name: "/data/share/models/Qwen3.5-122B-A10B/"
+      max_workers: 120
+      max_completion_tokens: 8192
+      chat_template_kwargs:
+        enable_thinking: false
+      read_timeout: 300
+      temperature: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repetition_penalty: 1.0
+
+operators:
+  op_json_parser_1:
+    type: JsonParseFilter
+    serving: null
+    params: {}
+    keys:
+      input:
+        input_key: "candidate_tools"
+      output:
+        output_key: "candidate_tools"
+  op_json_parser_2:
+    type: JsonParseFilter
+    serving: null
+    params: {}
+    keys:
+      input:
+        input_key: "current_task"
+      output:
+        output_key: "current_task"
+  op_json_parser_3:
+    type: JsonParseFilter
+    serving: null
+    params: {}
+    keys:
+      input:
+        input_key: "refined_trajectory"
+      output:
+        output_key: "refined_trajectory"
+
+pipeline:
+  type: "PartitionPipelineParallelRun"
+  steps:
+    - op_json_parser_1
+    - op_json_parser_2
+    - op_json_parser_3
+  execution:
+    partitions: 1
+    max_parallelism: 1
