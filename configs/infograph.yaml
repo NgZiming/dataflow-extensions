@@ -1,24 +1,35 @@
 # Infographic Pipeline - 信息图提示词生成
 # ==============================
 # 基于 infograph-3.py 的 YAML 配置
-# 用于根据主题和内容描述生成信息图视觉设计提示词
+# 用于根据主题和内容描述生成信息图视觉设计提示词、
+# 更新日期：2026-04-01，测试过可稳定运行
 
 metadata:
   name: "infographic-pipeline"
   version: "1.0.0"
   description: "Infographic 提示词生成管道 - 根据主题和内容生成视觉设计提示词"
 
-# ------------------- Storage 配置 -------------------
-storage:
-  type: "S3JsonlStorage"
+# ------------------- DataSource 配置 -------------------
+data_source:
+  type: "S3DataSource"
   params:
     endpoint: "${S3_EP:}"
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
     s3_paths:
-      - s3://pedia-doc-ai/wuziming/iwwc.jsonl
-    output_s3_path: "s3://pedia-doc-ai/wuziming/iwwc-flow/v2/"
+      - s3://shared-base-data/xiejinkun/attr_lm26/ST-20241128-cn-zh-baike-teen-pretrain-2.5.0/2603160908/attr_folder/00000003.jsonl
+    format_type: "jsonl"
+
+# ------------------- Storage 配置 -------------------
+storage:
+  type: "S3Storage"
+  params:
+    endpoint: "${S3_EP:}"
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    output_s3_path: "s3://shared-base-data/xiejinkun/lm-26-attr/yaml_temp_v3/v2/"
     id_key: "id" # 或者使用 "prompt" 作为唯一标识
+    cache_type: "jsonl"
 
 # ------------------- LLM Serving 配置 -------------------
 serving:
@@ -27,11 +38,17 @@ serving:
     params:
       api_url: "http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions"
       model_name: "/data/share/models/Qwen3.5-122B-A10B/"
-      max_workers: 33
-      temperature: 0.1
-      max_completion_tokens: 4096
+      max_workers: 120
+      max_completion_tokens: 8192
       chat_template_kwargs:
         enable_thinking: false
+      read_timeout: 300
+      temperature: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repetition_penalty: 1.0
 
 # ------------------- Operators 配置 -------------------
 operators:
@@ -42,8 +59,8 @@ operators:
     params: {}
     keys:
       input:
-        input_key: "prompt" # 主题
-        content_key: "response" # 内容描述
+        input_topic_key: "topic"       # 主题（来自 topic_format.topic）
+        input_content_key: "content" # 内容描述（来自 content）
       output:
         output_key: "selected_style"
 
@@ -56,9 +73,9 @@ operators:
       language: "Simplified Chinese" # 默认语言
     keys:
       input:
-        input_key: "prompt"
-        content_key: "response"
-        style_key: "selected_style"
+        input_topic_key: "topic"
+        input_content_key: "content"
+        input_style_key: "selected_style"
       output:
         output_key: "part12_config_style"
 
@@ -71,10 +88,10 @@ operators:
       language: "Simplified Chinese"
     keys:
       input:
-        input_key: "prompt"
-        content_key: "response"
-        style_key: "selected_style"
-        config_key: "part12_config_style"
+        input_topic_key: "topic"
+        input_content_key: "content"
+        input_style_key: "selected_style"
+        input_input_input_config_key: "part12_config_style"
       output:
         output_key: "part34_text_system"
 
@@ -87,11 +104,11 @@ operators:
       language: "Simplified Chinese"
     keys:
       input:
-        input_key: "prompt"
-        content_key: "response"
-        style_key: "selected_style"
-        config_key: "part12_config_style"
-        text_key: "part34_text_system"
+        input_topic_key: "topic"
+        input_content_key: "content"
+        input_style_key: "selected_style"
+        input_config_key: "part12_config_style"
+        input_text_key: "part34_text_system"
       output:
         output_key: "part5_nodes"
 
@@ -104,12 +121,12 @@ operators:
       language: "Simplified Chinese"
     keys:
       input:
-        input_key: "prompt"
-        content_key: "response"
-        style_key: "selected_style"
-        config_key: "part12_config_style"
-        text_key: "part34_text_system"
-        nodes_key: "part5_nodes"
+        input_topic_key: "topic"
+        input_content_key: "content"
+        input_style_key: "selected_style"
+        input_config_key: "part12_config_style"
+        input_text_key: "part34_text_system"
+        input_nodes_key: "part5_nodes"
       output:
         output_key: "part78_final_constraints"
 
@@ -121,9 +138,13 @@ operators:
     params: {}
     keys:
       input:
-        input_key: "prompt"
-        content_key: "response"
-        style_key: "selected_style"
+        input_topic_key: "topic"
+        input_content_key: "content"
+        input_style_key: "selected_style"
+        input_prev_1: "part12_config_style"
+        input_prev_2: "part34_text_system"
+        input_prev_3: "part5_nodes"
+        input_prev_4: "part78_final_constraints"
       output:
         output_key: "generated_prompt"
 
