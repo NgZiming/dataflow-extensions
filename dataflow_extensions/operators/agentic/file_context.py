@@ -475,8 +475,13 @@ class FileContextGenerator(OperatorABC):
             )
 
         llm_prompts: list[str] = []
-        for _, question, filename in gen_files:
-            cat = format_to_category[Path(filename).suffix[1:]]
+        for row_idx, question, filename in gen_files:
+            ext = Path(filename).suffix[1:].lower()
+            if ext not in format_to_category:
+                self.logger.warning(f"Row {row_idx}: 不支持的格式 {ext} - {filename}")
+                row_has_failure[row_idx] = True
+                break
+            cat = format_to_category[ext]
             prompt = prompts[cat]
             prompt = prompt.replace("{question}", question)
             prompt = prompt.replace("{filename}", filename)
