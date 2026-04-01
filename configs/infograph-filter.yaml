@@ -1,6 +1,7 @@
 # infographic-filter 内容过滤 Pipeline
 # ==============================
 # 功能：总结 → Topic 抽取 → 打分过滤 → 信息图适配度评估
+# 更新日期：2026-04-01，测试过可以稳定运行。
 
 metadata:
   name: "infographic-filter"
