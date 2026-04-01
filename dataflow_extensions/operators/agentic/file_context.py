@@ -311,15 +311,13 @@ class FileContextGenerator(OperatorABC):
         self.llm_serving = llm_serving
         self.logger = get_logger()
 
-    def run(
+    def run_dataframe(
         self,
-        storage: DataFlowStorage,
+        dataframe: pd.DataFrame,
         input_files_key: str,
         input_question_key: str,
         output_key: str,
-    ) -> str:
-        dataframe: pd.DataFrame = storage.read("dataframe")
-
+    ):
         rows = dataframe.to_dict("records")
 
         # 收集需要生成的文件，验证 filename 格式
@@ -348,12 +346,10 @@ class FileContextGenerator(OperatorABC):
         llm_prompts: list[str] = []
         for _, question, filename in gen_files:
             cat = format_to_category[Path(filename).suffix[1:]]
-            llm_prompts.append(
-                prompts[cat].format(
-                    question=question,
-                    filename=filename,
-                )
-            )
+            prompt = prompts[cat]
+            prompt = prompt.replace("{question}", question)
+            prompt = prompt.replace("{filename}", filename)
+            llm_prompts.append(prompt)
 
         outputs = self.llm_serving.generate_from_input(
             user_inputs=llm_prompts,
@@ -396,6 +392,24 @@ class FileContextGenerator(OperatorABC):
         # 过滤掉有失败的 row
         rows = [row for idx, row in enumerate(rows) if not row_has_failure[idx]]
 
-        storage.write(pd.DataFrame(rows))
+        return pd.DataFrame(rows)
+
+    def run(
+        self,
+        storage: DataFlowStorage,
+        input_files_key: str,
+        input_question_key: str,
+        output_key: str,
+    ) -> str:
+        dataframe: pd.DataFrame = storage.read("dataframe")
+
+        result = self.run_dataframe(
+            dataframe,
+            input_files_key,
+            input_question_key,
+            output_key,
+        )
+
+        storage.write(result)
 
         return output_key
