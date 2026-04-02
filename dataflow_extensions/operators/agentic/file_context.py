@@ -457,6 +457,7 @@ class FileContextGenerator(OperatorABC):
         row_has_failure = defaultdict(bool)
 
         for row_idx, row in enumerate(rows):
+            row[output_key] = {}
             row_gen_files: list[tuple[int, str, str]] = []
             for x in row[input_files_key]:
                 # 验证 filename 必须以 /workspace/ 开头
@@ -521,8 +522,6 @@ class FileContextGenerator(OperatorABC):
                 self.logger.warning(f"Row {row_idx} 有文件合成失败，已丢弃整个 row")
                 continue
 
-            if output_key not in rows[row_idx]:
-                rows[row_idx][output_key] = {}
             rows[row_idx][output_key].update(file_contents)
 
         # 过滤掉有失败的 row
