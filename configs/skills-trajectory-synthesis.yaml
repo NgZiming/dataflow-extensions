@@ -442,11 +442,25 @@ operators:
       output:
         output_key: "generated_trajectory"
 
+  # Step 6.1: 轨迹清理 - 使用 OpenClawTrajectorySimplifierOperator 简化轨迹
+  op_trajectory_cleaner:
+    type: OpenClawTrajectorySimplifierOperator
+    params:
+      clean_thinking: true
+      clean_approval_pending: true
+      keep_errors: true
+      remove_session_init_tools: true
+    keys:
+      input:
+        input_trajectory_key: "generated_trajectory"
+      output:
+        output_key: "trajectory_cleaned"
+
   # ==========================================================================
   # Stage 5: Trajectory Filtering - 轨迹过滤
   # ==========================================================================
 
-  # Step 7: 轨迹质量标注
+  # Step 7: 轨迹质量标注（使用清理后的轨迹）
   op_trajectory_quality_filter:
     type: FormatStrPromptedGenerator
     serving: qwen3_5_122b
@@ -538,7 +552,7 @@ operators:
 
             ## 响应分析
 
-            ### 轨迹 JSON
+            ### 清理后的轨迹 JSON
             ```
             {input_trajectory_json_key}
             ```
@@ -578,7 +592,7 @@ operators:
           on_missing: "raise"
     keys:
       input:
-        input_trajectory_json_key: "generated_trajectory"
+        input_trajectory_json_key: "trajectory_cleaned"
       output:
         output_key: "trajectory_annotation"
 
@@ -615,7 +629,7 @@ operators:
         input_task_key: "synthesized_task"
         input_annotation_key: "task_annotation"
         input_assets_key: "assets"
-        input_trajectory_key: "generated_trajectory"
+        input_trajectory_key: "trajectory_cleaned"
         input_traj_annotation_key: "trajectory_annotation"
         input_files_data_key: "file_contents"
       output:
@@ -643,6 +657,7 @@ pipeline:
     - "op_annotation_json_parser"
     - "op_trajectory_generator"
     - "op_trajectory_json_parser"
+    - "op_trajectory_cleaner"
     - "op_trajectory_quality_filter"
     - "op_traj_annotation_parser"
     - "op_merge_outputs"
