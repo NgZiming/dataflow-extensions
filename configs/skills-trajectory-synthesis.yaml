@@ -15,8 +15,10 @@ data_source:
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
     s3_paths:
-      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/datasets/start-data-00000000.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/datasets/start-data-00000001.jsonl
     format_type: "jsonl"
+    cache_dir: /data/wuziming/tmp
+    cache_max_size_gb: 300
 
 # ==================== 存储 ====================
 storage:
@@ -25,9 +27,11 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/200m_part_00000000/v0000/
+    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/200m_part_00000001/v0000/
     id_key: "task_id"
     cache_type: "jsonl"
+    cache_dir: /data/wuziming/tmp
+    cache_max_size_gb: 300
 
 # ==================== Serving ====================
 serving:
@@ -36,9 +40,9 @@ serving:
     params:
       api_url: "http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions"
       model_name: "/data/share/models/Qwen3.5-122B-A10B/"
-      max_workers: 120
+      max_workers: 30
       max_completion_tokens: 16384
-      read_timeout: 300
+      read_timeout: 600
       temperature: 0.7
       top_p: 0.8
       top_k: 20
@@ -53,7 +57,7 @@ serving:
       agent_id: main
       timeout: 600
       create_if_missing: True
-      max_workers: 100
+      max_workers: 30
 
 # ==================== Operators ====================
 operators:
@@ -89,6 +93,26 @@ operators:
             - 创建代表真实场景的问题，用户需要使用 skills 的能力
             - 问题应听起来自然真实，就像有人真正需要完成任务时提出的
             - 考虑常见的使用案例、问题或工作流，这些需要使用 skills 提供的功能
+
+            ### 名词明确性（重要）
+            - **严禁使用模糊指代**：不要使用"某科技股""我的 CP""那个文件""最近的新闻"等模糊表述
+            - **必须使用具体名称**：股票用具体股票代码或名称（如"特斯拉""600519"），人物用具体名字，文件用具体文件名
+            - **避免依赖上下文**：问题本身必须自包含，不能假设 agent 知道"这个""那个"指什么
+            - **时间表述要具体**：用"2024 年""上周""昨天"等具体时间点，不要用"最近""前几天"等模糊表述
+            - **如果涉及实体，必须明确**：公司名、人名、地点、文件路径等都要具体写出
+
+            ### 正负例对比
+            **❌ 错误示例（模糊）：**
+            - "帮我查一下某科技股最近的股价"
+            - "我想看看我的 CP 最近有什么新闻"
+            - "把那个文件整理一下"
+            - "帮我找最近关于 AI 的报道"
+
+            **✅ 正确示例（明确）：**
+            - "帮我查一下特斯拉（TSLA）2024 年 3 月的股价走势"
+            - "搜索关于演员梁朝伟和刘嘉玲 2024 年的娱乐新闻"
+            - "读取 /workspace/assets/report_2024Q1.xlsx 并汇总销售数据"
+            - "查找 2024 年 3 月 15 日关于大模型技术突破的新闻报道"
 
             ### 技能选择
             - 对于单技能任务：专注于**一项具体技能**，这项技能最适合回答问题
@@ -419,8 +443,6 @@ operators:
             完成下面的任务:
             {input_question_key}
 
-            任务相关文件都在在workspace的assets文件夹中
-
             要求：
             如果新建了任何文件，请务必写在workspace的assets文件夹里，其他文件夹都不是持久化的。
           on_missing: "raise"
@@ -662,5 +684,5 @@ pipeline:
     - "op_traj_annotation_parser"
     - "op_merge_outputs"
   execution:
-    partitions: 1000
+    partitions: 100
     max_parallelism: 4
