@@ -73,19 +73,39 @@ def run_pipeline(
         _echo(f"\nPipeline Type: {loader.config.pipeline_type}", Fore.GREEN)
         _echo(f"Steps: {' -> '.join(loader.config.steps)}", Fore.GREEN)
 
+        _echo(f"\nDataSource: {loader.config.data_source.type}", Fore.GREEN)
+        for key, value in loader.config.data_source.params.items():
+            if key in ["ak", "sk"]:
+                _echo(f"  {key}: {'*' * len(value)}", Fore.WHITE)
+            else:
+                _echo(f"  {key}: {value}", Fore.WHITE)
+
         _echo(f"\nStorage: {loader.config.storage.type}", Fore.GREEN)
-        _echo(
-            f"  Endpoint: {loader.config.storage.params.get('endpoint', 'N/A')}",
-            Fore.WHITE,
-        )
+        for key, value in loader.config.storage.params.items():
+            if key in ["ak", "sk"]:
+                _echo(f"  {key}: {'*' * len(value)}", Fore.WHITE)
+            elif key in ["data_source"]:
+                continue  # 跳过，已在 DataSource 部分展示
+            else:
+                _echo(f"  {key}: {value}", Fore.WHITE)
 
         if loader.config.media_storage:
             _echo(f"\nMediaStorage: {loader.config.media_storage.type}", Fore.GREEN)
+            for key, value in loader.config.media_storage.params.items():
+                if key in ["ak", "sk"]:
+                    _echo(f"  {key}: {'*' * len(value)}", Fore.WHITE)
+                else:
+                    _echo(f"  {key}: {value}", Fore.WHITE)
 
         if loader.config.serving:
             _echo("\nServing:", Fore.GREEN)
             for name, cfg in loader.config.serving.items():
                 _echo(f"  - {name}: {cfg.type}", Fore.WHITE)
+                for key, value in cfg.params.items():
+                    if key in ["ak", "sk", "api_key"]:
+                        _echo(f"      {key}: {'*' * len(value)}", Fore.WHITE)
+                    else:
+                        _echo(f"      {key}: {value}", Fore.WHITE)
 
         if loader.config.operators:
             _echo("\nOperators:", Fore.GREEN)
