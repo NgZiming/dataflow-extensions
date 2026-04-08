@@ -413,7 +413,7 @@ class ComponentFactory:
                 "output_s3_path": config.params.get("output_s3_path"),
                 "id_key": config.params.get("id_key", "id"),
                 "cache_type": config.params.get("cache_type", "jsonl"),
-                "temp_dir": config.params.get("temp_dir"),
+                "cache_dir": config.params.get("cache_dir"),
                 "cache_max_size_gb": config.params.get("cache_max_size_gb", 300.0),
             }
         elif config.type == "FileStorage":
