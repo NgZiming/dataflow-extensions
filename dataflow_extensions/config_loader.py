@@ -370,6 +370,7 @@ class ComponentFactory:
                 "s3_paths": config.params.get("s3_paths"),
                 "format_type": config.params.get("format_type", "jsonl"),
                 "cache_dir": config.params.get("cache_dir"),
+                "cache_max_size_gb": config.params.get("cache_max_size_gb", 300.0),
             }
         elif config.type == "FileDataSource":
             params = {
@@ -412,10 +413,9 @@ class ComponentFactory:
                 "output_s3_path": config.params.get("output_s3_path"),
                 "id_key": config.params.get("id_key", "id"),
                 "cache_type": config.params.get("cache_type", "jsonl"),
+                "temp_dir": config.params.get("temp_dir"),
+                "cache_max_size_gb": config.params.get("cache_max_size_gb", 300.0),
             }
-            # 从 params 中读取 temp_dir
-            if "temp_dir" in config.params:
-                params["temp_dir"] = config.params["temp_dir"]
         elif config.type == "FileStorage":
             params = {
                 "data_source": data_source,
