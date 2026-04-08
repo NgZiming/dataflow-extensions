@@ -369,6 +369,7 @@ class ComponentFactory:
                 "sk": config.params.get("sk"),
                 "s3_paths": config.params.get("s3_paths"),
                 "format_type": config.params.get("format_type", "jsonl"),
+                "cache_dir": config.params.get("cache_dir"),
             }
         elif config.type == "FileDataSource":
             params = {
@@ -422,9 +423,6 @@ class ComponentFactory:
                 "id_key": config.params.get("id_key", "id"),
                 "cache_type": config.params.get("cache_type", "jsonl"),
             }
-            # 从 params 中读取 temp_dir
-            if "temp_dir" in config.params:
-                params["temp_dir"] = config.params["temp_dir"]
         else:
             raise ValueError(f"Unsupported storage type: {config.type}")
 
