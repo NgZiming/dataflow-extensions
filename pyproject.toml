@@ -10,7 +10,7 @@ description = "A DataFlow extension with operator + prompt + pipeline"
 authors = [{name="wuziming"}]
 requires-python = ">=3.10"
 dependencies = [
-    "open-dataflow",
+    "ya-dataflow",
     "opencv-python-headless",
     "mineru_vl_utils"
 ]
