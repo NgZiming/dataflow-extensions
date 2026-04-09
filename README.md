@@ -142,13 +142,13 @@ pipeline:
 
 ### 支持的组件类型
 
-| 类别 | 支持的类型 |
-|------|-----------|
-| **Storage** | S3JsonlStorage |
-| **MediaStorage** | S3MediaStorage |
-| **Serving** | APILLMServing_request, APIVLMServing_openai |
-| **Pipeline** | PartitionPipelineParallelRun |
-| **Operators** | 所有 dataflow OPERATOR_REGISTRY 中的类型 |
+| 类别             | 支持的类型                                  |
+| ---------------- | ------------------------------------------- |
+| **Storage**      | S3JsonlStorage                              |
+| **MediaStorage** | S3MediaStorage                              |
+| **Serving**      | APILLMServing_request, APIVLMServing_openai |
+| **Pipeline**     | PartitionPipelineParallelRun                |
+| **Operators**    | 所有 dataflow OPERATOR_REGISTRY 中的类型    |
 
 ### 环境变量语法
 
