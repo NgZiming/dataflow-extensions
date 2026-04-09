@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import json
-
 import pandas as pd
 
 from dataflow import get_logger
@@ -27,11 +26,13 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
 
     简化规则：
     1. 删除系统元数据消息 (session, model_change 等)
-    2. 删除 thinking 思考内容
-    3. 删除 API 元数据字段 (usage, timestamp 等)
+    2. 保留 thinking 思考内容 (作为 [Thought: ...])
+    3. 删除 API 元数据字段 (usage, stopReason, responseId, api, provider, model, timestamp, parentId, id, cwd, version)
     4. 删除 approval-pending 等待状态
     5. 删除 Session 初始化的工具调用 (读取 SOUL.md, USER.md 等)
     6. 保留工具调用、工具结果、错误信息
+    7. 兼容 role="toolResult" 的特殊结构，并保留 toolCallId 建立因果关联
+    8. 压缩为 List[str] 格式，方便观察
     """
 
     # 默认要删除的消息类型
@@ -42,7 +43,7 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
         "custom",
     ]
 
-    # 默认要删除的字段
+    # 默认要删除的字段 (已根据最新指令确认：包含 usage 和 stopReason)
     DEFAULT_REMOVE_FIELDS = [
         "usage",
         "stopReason",
@@ -53,7 +54,6 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
         "timestamp",
         "parentId",
         "id",
-        "responseId",
         "cwd",
         "version",
     ]
@@ -66,11 +66,11 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
         remove_message_types: list[str] | None = None,
         remove_fields: list[str] | None = None,
         keep_message_types: list[str] | None = None,
-        clean_thinking: bool = True,
+        clean_thinking: bool = False,  # 设为 False，因为我们要保留思考链
         clean_approval_pending: bool = True,
         keep_errors: bool = True,
         remove_session_init_tools: bool = True,
-        compress_to_text: bool = True,
+        compress_to_list: bool = True,  # 输出 list[str]
     ):
         """
         初始化轨迹简化操作符。
@@ -79,14 +79,16 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
             remove_message_types: 要删除的消息类型列表
             remove_fields: 要删除的字段列表
             keep_message_types: 只保留的消息类型列表
-            clean_thinking: 是否清理 thinking 内容
+            clean_thinking: 是否清理 thinking 内容 (默认为 False 以保留思考链)
             clean_approval_pending: 是否清理 approval-pending 状态
             keep_errors: 是否保留错误信息
             remove_session_init_tools: 是否删除 Session 初始化的工具调用 (读取 SOUL.md, USER.md 等)
-            compress_to_text: 是否压缩为纯文本格式 (user:...\n---\nassistant:...)
+            compress_to_list: 是否压缩为列表格式 (list[str])
         """
         self.logger = get_logger()
-        self.logger.info("Initializing OpenClawTrajectorySimplifierOperator")
+        self.logger.info(
+            "Initializing OpenClawTrajectorySimplifierOperator (Production Version with Causality)"
+        )
 
         self.remove_message_types = (
             remove_message_types or self.DEFAULT_REMOVE_MESSAGE_TYPES
@@ -97,7 +99,7 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
         self.clean_approval_pending = clean_approval_pending
         self.keep_errors = keep_errors
         self.remove_session_init_tools = remove_session_init_tools
-        self.compress_to_text = compress_to_text
+        self.compress_to_list = compress_to_list
 
         # Session 初始化文件路径模式
         self.session_init_patterns = [
@@ -112,55 +114,133 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
             "/memory/",
         ]
 
-    def compress_to_plain_text(self, trajectory: dict) -> str:
-        """将轨迹压缩为纯文本格式。
+    def compress_to_plain_list(self, trajectory: dict) -> list[str]:
+        """将轨迹压缩为结构化的字符串列表。
 
         格式：
-        user: ...
-        ---
-        assistant: ...
-        ---
-        user: ...
-
-        相比原始 JSON 可节省约 55% 的 token 数。
+        ["User: text", "Assistant: [Thought: reasoning]", "Assistant: [Action: tool(args, id=xxx)]", "Tool: [Result from tool(id=xxx): ...}"]
 
         Args:
             trajectory: 轨迹数据，包含 messages 列表
 
         Returns:
-            纯文本格式的轨迹
+            结构化的字符串列表
         """
         if not isinstance(trajectory, dict):
-            return trajectory if isinstance(trajectory, str) else str(trajectory)
+            return [str(trajectory)]
 
-        texts = []
+        lines = []
         messages = trajectory.get("messages", [])
 
         for msg in messages:
             if not isinstance(msg, dict):
                 continue
 
-            # 获取 message 对象（可能在 msg 或 msg.message 中）
-            message = msg.get("message", {})
+            # 兼容多种消息包装结构
+            message = msg.get("message", msg)
             if not isinstance(message, dict):
                 continue
 
             role = message.get("role", "unknown")
-            content = message.get("content", [])
+            role_map = {
+                "user": "User",
+                "assistant": "Assistant",
+                "tool": "Tool",
+                "system": "System",
+                "toolResult": "Tool",  # toolResult 角色映射为 Tool
+            }
+            display_role = role_map.get(role, role.capitalize())
 
+            # --- 核心修正：处理 role="toolResult" 的特殊情况，并建立因果关联 ---
+            if role == "toolResult":
+                tool_name = message.get("toolName", "unknown_tool")
+                tool_call_id = message.get("toolCallId", "no_id")  # 捕获调用 ID
+                res_content = message.get("content", "")
+
+                res_str = ""
+                if isinstance(res_content, str):
+                    res_str = res_content.strip()
+                elif isinstance(res_content, list):
+                    parts = []
+                    for c_item in res_content:
+                        if isinstance(c_item, dict) and "text" in c_item:
+                            parts.append(str(c_item["text"]).strip())
+                        elif isinstance(c_item, dict):
+                            parts.append(json.dumps(c_item, ensure_ascii=False))
+                        else:
+                            parts.append(str(c_item).strip())
+                    res_str = "\n".join(parts).strip()
+                elif isinstance(res_content, (dict, list)):
+                    res_str = json.dumps(res_content, ensure_ascii=False).strip()
+                else:
+                    res_str = str(res_content).strip()
+
+                if res_str:
+                    # 在格式中注入 id，建立因果纽带
+                    lines.append(
+                        f"{display_role}: [Result from {tool_name}(id={tool_call_id}): {res_str}]"
+                    )
+                else:
+                    lines.append(
+                        f"{display_role}: [Result from {tool_name}(id={tool_call_id}): (empty content)]"
+                    )
+                continue
+            # ---------------------------------------------------
+
+            content = message.get("content", [])
             if not isinstance(content, list):
+                if content and str(content).strip():
+                    lines.append(f"{display_role}: {str(content).strip()}")
                 continue
 
-            # 提取所有文本内容
             for item in content:
-                if isinstance(item, dict) and item.get("type") == "text":
-                    text = item.get("text", "")
+                if not isinstance(item, dict):
+                    continue
+
+                item_type = item.get("type")
+
+                # 1. Text
+                if item_type == "text":
+                    text = item.get("text", "").strip()
                     if text:
-                        texts.append(f"{role}: {text}")
+                        lines.append(f"{display_role}: {text}")
 
-        return "\n---\n".join(texts)
+                # 2. Thinking
+                elif item_type == "thinking":
+                    thought = item.get("thinking", "").strip()
+                    if thought:
+                        lines.append(f"{display_role}: [Thought: {thought}]")
 
-    def filter_trajectory(self, trajectory: dict) -> dict | str:
+                # 3. Tool Call
+                elif item_type == "toolCall":
+                    name = item.get("name", "unknown_tool")
+                    args = item.get("arguments", {})
+                    call_id = item.get("id", "no_id")  # 捕获 Call ID
+
+                    if isinstance(args, dict):
+                        arg_str = ", ".join([f"{k}={v}" for k, v in args.items()])
+                    else:
+                        arg_str = str(args)
+
+                    # 在 Action 中注入 id
+                    lines.append(
+                        f"{display_role}: [Action: {name}(id={call_id}, {arg_str})]"
+                    )
+
+                # 4. 兜底：处理 content 内部可能存在的 toolResult (兼容性)
+                elif item_type == "toolResult":
+                    tool_name = item.get("toolName", "unknown_tool")
+                    tool_call_id = item.get("toolCallId", "no_id")
+                    res_content = item.get("content", "")
+                    res_str = str(res_content).strip()
+                    if res_str:
+                        lines.append(
+                            f"{display_role}: [Result from {tool_name}(id={tool_call_id}): {res_str}]"
+                        )
+
+        return lines
+
+    def filter_trajectory(self, trajectory: dict) -> list[str] | dict:
         """
         简化轨迹数据。
 
@@ -168,10 +248,10 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
             trajectory: 原始轨迹数据，包含 messages 列表
 
         Returns:
-            简化后的轨迹数据（如果 compress_to_text=True 则返回纯文本字符串）
+            简化后的轨迹数据（如果 compress_to_list=True 则返回 list[str]）
         """
         if not isinstance(trajectory, dict):
-            return trajectory
+            return [str(trajectory)]
 
         # 深拷贝避免修改原数据
         filtered = json.loads(json.dumps(trajectory))
@@ -180,9 +260,9 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
         if "messages" in filtered:
             filtered["messages"] = self._filter_messages(filtered["messages"])
 
-        # 如果启用纯文本压缩，直接返回压缩结果
-        if self.compress_to_text:
-            return self.compress_to_plain_text(filtered)
+        # 如果启用列表压缩，直接返回压缩结果
+        if self.compress_to_list:
+            return self.compress_to_plain_list(filtered)
 
         return filtered
 
@@ -200,7 +280,10 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
                 continue
 
             if self.keep_message_types and msg_type not in self.keep_message_types:
-                continue
+                # 注意：对于 role="toolResult" 的消息，它可能没有 type 字段或者 type 是其他值
+                # 但它是我们需要保留的，所以这里要做特殊处理
+                if msg.get("message", {}).get("role") != "toolResult":
+                    continue
 
             # 2. 清理 approval-pending 状态
             if self.clean_approval_pending:
@@ -208,7 +291,7 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
                 if msg is None:
                     continue  # 跳过整个 approval-pending 消息
 
-            # 3. 清理 thinking 内容
+            # 3. 清理 thinking 内容 (如果用户显式要求 clean_thinking=True)
             if self.clean_thinking:
                 msg = self._clean_thinking(msg)
 
@@ -237,7 +320,7 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
         if isinstance(details, dict) and details.get("status") == "approval-pending":
             return None  # 删除整个消息
 
-        # 检查 content 中是否有 approval 相关错误
+        # 检查 content 中是否有 approval 相关文本
         content = msg.get("content", [])
         if isinstance(content, list):
             cleaned_content = []
@@ -270,11 +353,11 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
                     new_content.append(item)
                     continue
 
-                # 删除 thinking 类型的内容
+                # 如果 clean_thinking 为 True，则删除 thinking 类型的内容
                 if item.get("type") == "thinking":
                     continue
 
-                # 删除 thinking 字段
+                # 清理 thinking 字段
                 item.pop("thinking", None)
                 item.pop("thinkingSignature", None)
 
@@ -296,7 +379,6 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
         tool_name = tool_call.get("name", "")
         arguments = tool_call.get("arguments", {})
 
-        # arguments 可能是字符串或 dict
         if not isinstance(arguments, dict):
             return False
 
@@ -326,17 +408,15 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
         if not isinstance(content, list):
             return msg
 
-        # 过滤掉 Session 初始化的 toolCall
         new_content = []
         for item in content:
             if not isinstance(item, dict):
                 new_content.append(item)
                 continue
 
-            # 检查是否是 Session 初始化的 toolCall
             if item.get("type") == "toolCall":
                 if self._is_session_init_tool_call(item):
-                    continue  # 删除这个 toolCall
+                    continue
 
             new_content.append(item)
 
@@ -353,7 +433,6 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
         for field in self.remove_fields:
             msg.pop(field, None)
 
-        # 也删除 message 字段中的这些字段
         if "message" in msg and isinstance(msg["message"], dict):
             inner = msg["message"]
             for field in self.remove_fields:
@@ -362,21 +441,17 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
         return msg
 
     def _is_empty_message(self, msg: dict) -> bool:
-        """检查消息是否为空 (没有实际内容)。"""
+        """检查消息是否为空。"""
         if not isinstance(msg, dict):
             return True
 
-        # content 可能在 msg 或 msg.message 中
         content = msg.get("content", [])
-
-        # 如果没有直接 content，尝试从 message 字段获取
         if not content and "message" in msg and isinstance(msg["message"], dict):
             content = msg["message"].get("content", [])
 
         if isinstance(content, list) and len(content) == 0:
             return True
 
-        # 检查 content 是否只有空文本
         if isinstance(content, list):
             has_content = False
             for item in content:
@@ -385,7 +460,6 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
                     if text and text.strip():
                         has_content = True
                         break
-                    # toolCall 也算有内容
                     if item.get("type") == "toolCall":
                         has_content = True
                         break
@@ -411,7 +485,6 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
 
                 trajectory = x[self.trajectory_key]
 
-                # 如果轨迹是字符串，尝试解析 JSON
                 if isinstance(trajectory, str):
                     try:
                         trajectory = json.loads(trajectory)
@@ -420,7 +493,6 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
                         rtn.append(x)
                         continue
 
-                # 应用简化
                 simplified_trajectory = self.filter_trajectory(trajectory)
                 x[self.output_key] = simplified_trajectory
                 filtered_count += 1
