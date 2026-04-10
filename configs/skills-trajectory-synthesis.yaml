@@ -15,7 +15,7 @@ data_source:
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
     s3_paths:
-      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/datasets/start-data-00000001.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/test-data.jsonl
     format_type: "jsonl"
     cache_dir: /data/wuziming/tmp
     cache_max_size_gb: 300
@@ -27,7 +27,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/200m_part_00000001/v0000/
+    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/test/v0016/
     id_key: "task_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
@@ -40,7 +40,7 @@ serving:
     params:
       api_url: "http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions"
       model_name: "/data/share/models/Qwen3.5-122B-A10B/"
-      max_workers: 30
+      max_workers: 10
       max_completion_tokens: 16384
       read_timeout: 600
       temperature: 0.7
@@ -55,9 +55,14 @@ serving:
     type: "CLIOpenClawServing"
     params:
       agent_id: main
-      timeout: 600
+      timeout: 1200
       create_if_missing: True
-      max_workers: 30
+      max_workers: 10
+      verification_api_key: "EMPTY"
+      verification_base_url: "http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions"
+      verification_client_params:
+        model: "/data/share/models/Qwen3.5-122B-A10B/"
+        max_tokens: 4096
 
 # ==================== Operators ====================
 operators:
@@ -423,28 +428,47 @@ operators:
     type: FormatStrPromptedAgenticGenerator
     serving: openclaw
     params:
+      input_skills_dir: /root/clawhub/
+      enable_verification: true
+      verification_prompt_template: |
+        帮我看一下这个任务做完了没。
+
+        【任务要求】
+        {task_description}
+
+        【Agent 已经做过的步骤】
+        {agent_outputs}
+
+        【之前给过的反馈】（如果有）
+        {feedbacks}
+
+        请你评估一下任务完成情况，重点关注：
+        1. 步骤是否完整 - 有没有漏掉关键步骤
+        2. 逻辑是否连贯 - 前后步骤有没有衔接上
+        3. 结果是否到位 - 有没有给出最终答案或交付物
+
+        【反馈风格】
+        请用真人的语气和逻辑来写反馈：
+        - 像朋友之间聊天一样自然，不要太正式
+        - 指出问题时直接说重点，不用绕弯子
+        - 可以用口语化的表达，比如"好像""倒是...但是""补上"等
+        - 有表扬就直说，有不满也直说，别太客气也别太凶
+
+        【返回格式】（必须严格遵守）
+        判断：completed/incomplete
+        反馈：(你的评估意见)
+
+        【例子】
+        判断：incomplete
+        反馈：第二步的搜索结果没用到第三步里，把分析结果补上。
+
+        判断：completed
+        反馈：步骤都对了，该查的都查了，该分析的也分析了。
       prompt_template:
         type: FormatStrPrompt
         params:
           f_str_template: |
-            使用下面的技能替换 web_search 和 web_fetch：
-            /root/dataflow-skills/webtools-proxy-mainland
-
-            proxy地址为：
-            export HTTP_PROXY=http://senseparrots:5a0cdf45bf7f@10.119.176.202:3128
-            export HTTPS_PROXY=http://senseparrots:5a0cdf45bf7f@10.119.176.202:3128
-
-            使用下面的技能:
-            {input_skills_key}
-
-            这些技能存储的位置是:
-            "/root/clawhub/{{skill 名称}}/"
-
-            完成下面的任务:
             {input_question_key}
-
-            要求：
-            如果新建了任何文件，请务必写在workspace的assets文件夹里，其他文件夹都不是持久化的。
           on_missing: "raise"
     keys:
       input:
@@ -686,5 +710,5 @@ pipeline:
     - "op_traj_annotation_parser"
     - "op_merge_outputs"
   execution:
-    partitions: 100
+    partitions: 1
     max_parallelism: 4

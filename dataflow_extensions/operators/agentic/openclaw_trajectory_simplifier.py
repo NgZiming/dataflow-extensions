@@ -36,11 +36,13 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
     """
 
     # 默认要删除的消息类型
+    # 注意：subagent 的父会话历史不会被注入为这些类型，所以删除它们不会影响上下文
+    # 如果需要调试，可以注释掉这些类型来保留元数据
     DEFAULT_REMOVE_MESSAGE_TYPES = [
-        "session",
-        "model_change",
-        "thinking_level_change",
-        "custom",
+        "session",  # 保留 session 消息（包含 subagent 上下文注入）
+        "model_change",  # 保留模型切换信息
+        "thinking_level_change",  # 保留 thinking 级别变化
+        "custom",  # 保留自定义消息（如 model-snapshot）
     ]
 
     # 默认要删除的字段 (已根据最新指令：移除了 "parentId" 和 "id")
@@ -69,6 +71,8 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
         keep_errors: bool = True,
         remove_session_init_tools: bool = True,
         compress_to_list: bool = True,  # 输出 list[str]
+        # Subagent 标记配置
+        add_subagent_marker: bool = True,  # 是否添加 subagent 标记
     ):
         """
         初始化轨迹简化操作符。
@@ -99,6 +103,9 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
         self.remove_session_init_tools = remove_session_init_tools
         self.compress_to_list = compress_to_list
 
+        # Subagent 标记配置
+        self.add_subagent_marker = add_subagent_marker
+
         # Session 初始化文件路径模式
         self.session_init_patterns = [
             "/SOUL.md",
@@ -111,6 +118,113 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
             "/BOOTSTRAP.md",
             "/memory/",
         ]
+
+    def _detect_session_info(self, trajectory: dict) -> tuple[bool, str]:
+        """检测是否是 subagent 并获取 session id。
+
+        策略：
+        1. 从 session_file 字段提取 session id（最可靠，如果存在）
+        2. 从轨迹顶层获取 session id (id 或 session_id 字段)
+        3. 检查消息内容是否包含 [Subagent Context] 标记来判断是否是 subagent
+
+        Args:
+            trajectory: 轨迹数据
+
+        Returns:
+            (is_subagent, session_id) 元组
+            - is_subagent: 是否是 subagent
+            - session_id: 当前 session id（如果是 subagent 则是 subagent 自己的 id）
+        """
+        # 策略 1: 从 session_file 字段提取 session id
+        session_file = trajectory.get("session_file", "")
+        if session_file:
+            # 假设 session_file 格式包含 session id，如 "session_id.json" 或 "/path/to/session_id.json"
+            import os
+
+            filename = os.path.basename(session_file)
+            # 移除扩展名
+            session_id = os.path.splitext(filename)[0]
+        else:
+            # 策略 2: 从轨迹顶层获取 session id
+            session_id = trajectory.get("id") or trajectory.get("session_id", "unknown")
+
+        # 策略 3: 检查是否是 subagent（通过消息内容中的标记）
+        messages = trajectory.get("messages", [])
+        for msg in messages[:5]:  # 只检查前 5 条消息
+            if not isinstance(msg, dict):
+                continue
+
+            message = msg.get("message", msg)
+            if isinstance(message, dict):
+                content = message.get("content", [])
+                if isinstance(content, list):
+                    for item in content:
+                        if isinstance(item, dict) and item.get("type") == "text":
+                            text = item.get("text", "")
+                            if "[Subagent Context]" in text or "Subagent Task" in text:
+                                return (True, session_id)
+
+        # 不是 subagent
+        return (False, session_id)
+
+    def _build_session_marker(self, session_id: str, is_subagent: bool) -> str:
+        """构建 session 标记前缀。
+
+        Args:
+            session_id: 当前 session id
+            is_subagent: 是否是 subagent
+
+        Returns:
+            标记字符串，如 "[Subagent: a53f91e9-...]" 或 "[Main: e4fa444e-...]"
+        """
+        if not self.add_subagent_marker:
+            return ""
+
+        # 截取 session id 的前 8 位，避免太长
+        short_id = session_id[:8] if len(session_id) > 8 else session_id
+
+        if is_subagent:
+            return f"[Subagent: {short_id}] "
+        else:
+            return f"[Main: {short_id}] "
+
+    def _detect_session_info_from_msg(self, msg: dict) -> tuple[bool, str]:
+        """从单条消息检测 session 信息。
+
+        策略：
+        1. 从 msg 的 session_file 字段提取 session id（最可靠）
+        2. 从 msg 的 session_id 字段获取
+        3. 从消息内容判断是否是 subagent
+
+        Args:
+            msg: 单条消息数据
+
+        Returns:
+            (is_subagent, session_id) 元组
+        """
+        # 策略 1: 从 session_file 字段提取 session id
+        session_file = msg.get("session_file", "")
+        if session_file:
+            import os
+            filename = os.path.basename(session_file)
+            session_id = os.path.splitext(filename)[0]
+        else:
+            # 策略 2: 从 session_id 字段获取
+            session_id = msg.get("session_id", "unknown")
+
+        # 策略 3: 检查消息内容是否是 subagent 任务
+        message = msg.get("message", msg)
+        if isinstance(message, dict):
+            content = message.get("content", [])
+            if isinstance(content, list):
+                for item in content:
+                    if isinstance(item, dict) and item.get("type") == "text":
+                        text = item.get("text", "")
+                        if "[Subagent Context]" in text or "Subagent Task" in text:
+                            return (True, session_id)
+
+        # 不是 subagent
+        return (False, session_id)
 
     def compress_to_plain_list(self, trajectory: dict) -> list[str]:
         """将轨迹压缩为结构化的字符串列表，并将 ID 体系注入字符串。
@@ -133,6 +247,9 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
         for msg in messages:
             if not isinstance(msg, dict):
                 continue
+
+            # 从每条消息单独检测 session 信息（支持 main/sub 混合）
+            is_subagent, session_id = self._detect_session_info_from_msg(msg)
 
             # 提取原始 ID 体系
             msg_id = msg.get("id")
@@ -245,7 +362,11 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
 
             # 如果当前消息有有效内容，将其封装为带拓扑后缀的字符串
             if current_content_parts:
-                lines.append("\n".join(current_content_parts) + topology_suffix)
+                # 添加 session 标记前缀
+                marker = self._build_session_marker(session_id, is_subagent)
+                # 每条消息都添加标记，避免 main/sub 消息混合时混淆
+                for content in current_content_parts:
+                    lines.append(marker + content + topology_suffix)
 
         return lines
 
