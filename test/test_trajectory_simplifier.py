@@ -1,7 +1,7 @@
 """
 OpenClawTrajectorySimplifierOperator 测试
 
-测试从 part_00000006.jsonl 抽取的数据，验证简化效果。
+测试新的 TrajectoryDict 格式的简化效果。
 """
 
 import json
@@ -14,25 +14,21 @@ import pandas as pd
 # 直接加载本地模块文件，绕过已安装的包
 test_dir = Path(__file__).parent  # test/
 workspace = test_dir.parent  # dataflow-extensions/
-module_path = workspace / "dataflow_extensions" / "operators" / "agentic" / "openclaw_trajectory_simplifier.py"
+module_path = (
+    workspace
+    / "dataflow_extensions"
+    / "operators"
+    / "agentic"
+    / "openclaw_trajectory_simplifier.py"
+)
 
-spec = importlib.util.spec_from_file_location("openclaw_trajectory_simplifier", module_path)
+spec = importlib.util.spec_from_file_location(
+    "openclaw_trajectory_simplifier", module_path
+)
 module = importlib.util.module_from_spec(spec)
 sys.modules["openclaw_trajectory_simplifier"] = module
 spec.loader.exec_module(module)
 OpenClawTrajectorySimplifierOperator = module.OpenClawTrajectorySimplifierOperator
-
-
-def load_sample_data(jsonl_path: str, num_rows: int = 10) -> list[dict]:
-    """从 JSONL 文件加载样本数据。"""
-    data = []
-    with open(jsonl_path, "r", encoding="utf-8") as f:
-        for i, line in enumerate(f):
-            if i >= num_rows:
-                break
-            if line.strip():
-                data.append(json.loads(line))
-    return data
 
 
 def calculate_size(obj: object) -> int:
@@ -59,9 +55,9 @@ def estimate_tokens(text: str) -> int:
 
     # 估算 tokens
     tokens = (
-        chinese_chars / 1.5 +  # 中文 1.5 字符 ≈ 1 token
-        english_chars / 4 +    # 英文 4 字符 ≈ 1 token
-        other_chars / 2        # 其他 2 字符 ≈ 1 token
+        chinese_chars / 1.5  # 中文 1.5 字符 ≈ 1 token
+        + english_chars / 4  # 英文 4 字符 ≈ 1 token
+        + other_chars / 2  # 其他 2 字符 ≈ 1 token
     )
 
     return int(tokens)
@@ -71,73 +67,62 @@ def count_tokens_in_trajectory(trajectory: dict) -> int:
     """计算整个轨迹 JSON 的 token 数（包括所有字段）。"""
     if not isinstance(trajectory, dict):
         return 0
-    
+
     # 将整个 JSON 序列化为字符串
     json_str = json.dumps(trajectory, ensure_ascii=False)
     return estimate_tokens(json_str)
 
 
-def test_trajectory_simplifier():
-    """测试 OpenClawTrajectorySimplifierOperator 的简化效果。"""
-    # 路径配置
-    workspace = Path(__file__).parent.parent.parent
-    # 优先检查 workspace 下的文件，如果没有则使用原始路径
-    jsonl_path = workspace / "part_00000006.jsonl"
-    if not jsonl_path.exists():
-        jsonl_path = workspace.parent / "models" / "part_00000006.jsonl"
-
-    if not jsonl_path.exists():
-        print(f"错误：测试数据文件不存在：{jsonl_path}")
-        return
-
-    print("=" * 60)
-    print("OpenClawTrajectorySimplifierOperator 测试")
-    print("=" * 60)
-    print(f"\n测试数据：{jsonl_path}")
-    print()
-
-    # 加载样本数据
-    sample_data = load_sample_data(str(jsonl_path), num_rows=10000)
-    print(f"加载样本数：{len(sample_data)}")
-    print()
-
-    # 计算原始数据统计
-    original_stats = {
-        "total_messages": 0,
-        "total_size_bytes": 0,
-        "total_tokens": 0,
-        "tool_calls": 0,
-        "thinking_items": 0,
+def test_basic_simplification():
+    """测试基本的简化功能（新格式）"""
+    # 创建测试数据（新 TrajectoryDict 格式）
+    trajectory = {
+        "task_id": "task-001",
+        "task_description": "Read a file and summarize",
+        "final_output": "Summary: This is a test file",
+        "total_rounds": 3,
+        "is_completed": True,
+        "session_id": "abc123-def456",
+        "messages": [
+            {"round": 0, "role": "system", "content": "You are a helpful assistant."},
+            {"round": 1, "role": "user", "content": "Read the file test.txt"},
+            {
+                "round": 1,
+                "role": "assistant",
+                "content": "让我读取文件",
+                "thought": "用户要求读取文件，我需要使用 read 工具",
+                "tool_calls": [
+                    {
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {
+                            "name": "read",
+                            "arguments": {"path": "/workspace/test.txt"},
+                        },
+                    }
+                ],
+            },
+            {
+                "round": 2,
+                "role": "assistant",
+                "tool_results": [
+                    {
+                        "toolName": "read",
+                        "toolCallId": "call-1",
+                        "content": "这是文件内容",
+                    }
+                ],
+            },
+            {
+                "round": 3,
+                "role": "assistant",
+                "content": "Summary: This is a test file",
+            },
+        ],
+        "files_created": [],
+        "errors": [],
     }
 
-    for item in sample_data:
-        trajectory = item.get("trajectory", {})
-        messages = trajectory.get("messages", [])
-        original_stats["total_messages"] += len(messages)
-        original_stats["total_size_bytes"] += calculate_size(trajectory)
-        original_stats["total_tokens"] += count_tokens_in_trajectory(trajectory)
-
-        # 统计 toolCall 和 thinking
-        for msg in messages:
-            if msg.get("type") == "message":
-                inner = msg.get("message", {})
-                content = inner.get("content", [])
-                for c in content:
-                    if isinstance(c, dict):
-                        if c.get("type") == "toolCall":
-                            original_stats["tool_calls"] += 1
-                        if c.get("type") == "thinking":
-                            original_stats["thinking_items"] += 1
-
-    print("=== 原始数据统计 ===")
-    print(f"总消息数：{original_stats['total_messages']:,}")
-    print(f"总大小：{original_stats['total_size_bytes']:,} 字节 ({original_stats['total_size_bytes'] / 1024:.2f} KB)")
-    print(f"预估 Tokens: {original_stats['total_tokens']:,}")
-    print(f"ToolCall 数量：{original_stats['tool_calls']:,}")
-    print(f"Thinking 项数：{original_stats['thinking_items']:,}")
-    print()
-
-    # 创建 Operator
     operator = OpenClawTrajectorySimplifierOperator(
         remove_message_types=[
             "session",
@@ -153,109 +138,319 @@ def test_trajectory_simplifier():
             "provider",
             "model",
             "timestamp",
-            "parentId",
-            "id",
             "cwd",
             "version",
         ],
-        clean_thinking=True,
+        clean_thinking=False,  # 保留 thinking
         clean_approval_pending=True,
         keep_errors=True,
         remove_session_init_tools=True,
+        compress_to_list=False,  # 返回 dict 格式
     )
 
-    # 直接使用 filter_trajectory 处理每条数据
-    simplified_data = []
-    for item in sample_data:
-        trajectory = item.get("trajectory", {})
-        simplified_trajectory = operator.filter_trajectory(trajectory)
-        simplified_data.append({
-            "original": item,
-            "simplified_trajectory": simplified_trajectory
-        })
+    simplified = operator.filter_trajectory(trajectory)
 
-    # 计算简化后统计
-    simplified_stats = {
-        "total_messages": 0,
-        "total_size_bytes": 0,
-        "total_tokens": 0,
-        "tool_calls": 0,
-        "thinking_items": 0,
+    assert isinstance(simplified, dict)
+    assert "messages" in simplified
+    assert len(simplified["messages"]) > 0
+
+    # 检查字段是否被移除
+    for msg in simplified["messages"]:
+        assert "usage" not in msg
+        assert "stopReason" not in msg
+        assert "responseId" not in msg
+
+    print("✓ 基本简化测试通过")
+
+
+def test_compress_to_list():
+    """测试压缩为列表格式"""
+    trajectory = {
+        "task_id": "task-002",
+        "task_description": "Test",
+        "final_output": "done",
+        "total_rounds": 2,
+        "is_completed": True,
+        "session_id": "session-xyz",
+        "messages": [
+            {
+                "round": 1,
+                "role": "user",
+                "content": "hello",
+                "id": "msg-1",
+                "parentId": None,
+            },
+            {
+                "round": 1,
+                "role": "assistant",
+                "content": "你好！",
+                "thought": "思考过程",
+                "id": "msg-2",
+                "parentId": "msg-1",
+            },
+        ],
+        "files_created": [],
+        "errors": [],
     }
 
-    for item_data in simplified_data:
-        simp_traj = item_data["simplified_trajectory"]
-        if isinstance(simp_traj, dict):
-            messages = simp_traj.get("messages", [])
-            simplified_stats["total_messages"] += len(messages)
-            simplified_stats["total_size_bytes"] += calculate_size(simp_traj)
-            simplified_stats["total_tokens"] += count_tokens_in_trajectory(simp_traj)
+    operator = OpenClawTrajectorySimplifierOperator(
+        compress_to_list=True,  # 压缩为列表
+        clean_thinking=False,
+        add_subagent_marker=False,
+    )
 
-            for msg in messages:
-                if msg.get("type") == "message":
-                    inner = msg.get("message", {})
-                    content = inner.get("content", [])
-                    for c in content:
-                        if isinstance(c, dict):
-                            if c.get("type") == "toolCall":
-                                simplified_stats["tool_calls"] += 1
-                            if c.get("type") == "thinking":
-                                simplified_stats["thinking_items"] += 1
+    simplified = operator.filter_trajectory(trajectory)
 
-    print("=== 简化后数据统计 ===")
-    print(f"总消息数：{simplified_stats['total_messages']:,}")
-    print(f"总大小：{simplified_stats['total_size_bytes']:,} 字节 ({simplified_stats['total_size_bytes'] / 1024:.2f} KB)")
-    print(f"预估 Tokens: {simplified_stats['total_tokens']:,}")
-    print(f"ToolCall 数量：{simplified_stats['tool_calls']:,}")
-    print(f"Thinking 项数：{simplified_stats['thinking_items']:,}")
+    assert isinstance(simplified, list)
+    assert len(simplified) > 0
+
+    # 检查是否包含 ID 信息
+    for item in simplified:
+        assert isinstance(item, str)
+        # 检查是否包含 [id:xxx, p:yyy] 格式
+        assert "[id:" in item and ", p:" in item
+
+    print("✓ 压缩为列表测试通过")
+
+
+def test_remove_session_init_tools():
+    """测试删除 Session 初始化工具调用"""
+    trajectory = {
+        "task_id": "task-003",
+        "task_description": "Test",
+        "final_output": "",
+        "total_rounds": 2,
+        "is_completed": False,
+        "session_id": "session-abc",
+        "messages": [
+            {
+                "round": 0,
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "id": "init-1",
+                        "type": "function",
+                        "function": {
+                            "name": "read",
+                            "arguments": {"path": "/workspace/SOUL.md"},
+                        },
+                    },
+                    {
+                        "id": "init-2",
+                        "type": "function",
+                        "function": {
+                            "name": "read",
+                            "arguments": {"path": "/workspace/USER.md"},
+                        },
+                    },
+                ],
+            },
+            {"round": 1, "role": "user", "content": "开始任务"},
+            {
+                "round": 1,
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "id": "task-1",
+                        "type": "function",
+                        "function": {
+                            "name": "read",
+                            "arguments": {"path": "/workspace/data.txt"},
+                        },
+                    }
+                ],
+            },
+        ],
+        "files_created": [],
+        "errors": [],
+    }
+
+    operator = OpenClawTrajectorySimplifierOperator(
+        remove_session_init_tools=True,
+        compress_to_list=False,
+    )
+
+    simplified = operator.filter_trajectory(trajectory)
+
+    # 统计 tool_calls 数量
+    total_tool_calls = 0
+    for msg in simplified["messages"]:
+        if "tool_calls" in msg:
+            total_tool_calls += len(msg["tool_calls"])
+
+    # 应该只保留 1 个非 session 初始化的 tool_call
+    assert total_tool_calls == 1
+
+    print("✓ 删除 Session 初始化工具测试通过")
+
+
+def test_clean_approval_pending():
+    """测试清理 approval-pending 状态"""
+    trajectory = {
+        "task_id": "task-004",
+        "task_description": "Test",
+        "final_output": "",
+        "total_rounds": 2,
+        "is_completed": False,
+        "session_id": "session-def",
+        "messages": [
+            {"round": 1, "role": "user", "content": "执行危险命令"},
+            {
+                "round": 1,
+                "role": "assistant",
+                "content": "需要确认：/approve 来继续",
+                "approval_pending": True,
+            },
+            {"round": 2, "role": "user", "content": "已批准"},
+        ],
+        "files_created": [],
+        "errors": [],
+    }
+
+    operator = OpenClawTrajectorySimplifierOperator(
+        clean_approval_pending=True,
+        compress_to_list=False,
+    )
+
+    simplified = operator.filter_trajectory(trajectory)
+
+    # 检查是否移除了 approval-pending 消息
+    for msg in simplified["messages"]:
+        content = msg.get("content", "")
+        assert "/approve" not in str(content)
+
+    print("✓ 清理 approval-pending 测试通过")
+
+
+def test_tool_result_format():
+    """测试 toolResult 格式的处理"""
+    trajectory = {
+        "task_id": "task-005",
+        "task_description": "Test",
+        "final_output": "",
+        "total_rounds": 1,
+        "is_completed": False,
+        "session_id": "session-ghi",
+        "messages": [
+            {
+                "round": 1,
+                "role": "toolResult",
+                "toolName": "read",
+                "toolCallId": "call-123",
+                "content": "文件内容",
+                "id": "result-1",
+                "parentId": "call-1",
+            },
+        ],
+        "files_created": [],
+        "errors": [],
+    }
+
+    operator = OpenClawTrajectorySimplifierOperator(
+        compress_to_list=True,
+    )
+
+    simplified = operator.filter_trajectory(trajectory)
+
+    assert isinstance(simplified, list)
+    assert len(simplified) > 0
+
+    # 检查 toolResult 是否被正确格式化
+    result_str = simplified[0]
+    assert "toolResult" in result_str.lower() or "Result from" in result_str
+    assert "read" in result_str
+
+    print("✓ ToolResult 格式测试通过")
+
+
+def test_empty_trajectory():
+    """测试空轨迹"""
+    trajectory = {
+        "task_id": "task-006",
+        "task_description": "Empty",
+        "final_output": "",
+        "total_rounds": 0,
+        "is_completed": False,
+        "session_id": "session-jkl",
+        "messages": [],
+        "files_created": [],
+        "errors": [],
+    }
+
+    operator = OpenClawTrajectorySimplifierOperator(
+        compress_to_list=True,
+    )
+
+    simplified = operator.filter_trajectory(trajectory)
+
+    assert isinstance(simplified, list)
+    # 空轨迹应该返回空列表或只包含元数据
+
+    print("✓ 空轨迹测试通过")
+
+
+def test_with_errors():
+    """测试包含错误的轨迹"""
+    trajectory = {
+        "task_id": "task-007",
+        "task_description": "Test with errors",
+        "final_output": "partial",
+        "total_rounds": 2,
+        "is_completed": False,
+        "session_id": "session-mno",
+        "messages": [
+            {"round": 1, "role": "user", "content": "test"},
+        ],
+        "files_created": [],
+        "errors": ["Error 1: File not found", "Error 2: Permission denied"],
+    }
+
+    operator = OpenClawTrajectorySimplifierOperator(
+        keep_errors=True,
+        compress_to_list=True,
+    )
+
+    simplified = operator.filter_trajectory(trajectory)
+
+    assert isinstance(simplified, list)
+    # 错误信息应该被包含
+
+    print("✓ 包含错误的轨迹测试通过")
+
+
+def run_all_tests():
+    """运行所有测试"""
+    print("=" * 60)
+    print("OpenClawTrajectorySimplifierOperator 测试")
+    print("=" * 60)
     print()
 
-    # 计算减少量
-    print("=== 简化效果 ===")
+    tests = [
+        test_basic_simplification,
+        test_compress_to_list,
+        test_remove_session_init_tools,
+        test_clean_approval_pending,
+        test_tool_result_format,
+        test_empty_trajectory,
+        test_with_errors,
+    ]
 
-    msg_reduction = original_stats["total_messages"] - simplified_stats["total_messages"]
-    msg_reduction_pct = (msg_reduction / original_stats["total_messages"]) * 100 if original_stats["total_messages"] > 0 else 0
+    passed = 0
+    failed = 0
 
-    size_reduction = original_stats["total_size_bytes"] - simplified_stats["total_size_bytes"]
-    size_reduction_pct = (size_reduction / original_stats["total_size_bytes"]) * 100 if original_stats["total_size_bytes"] > 0 else 0
-
-    token_reduction = original_stats["total_tokens"] - simplified_stats["total_tokens"]
-    token_reduction_pct = (token_reduction / original_stats["total_tokens"]) * 100 if original_stats["total_tokens"] > 0 else 0
-
-    print(f"消息数减少：{msg_reduction:,} ({msg_reduction_pct:.2f}%)")
-    print(f"数据大小减少：{size_reduction:,} 字节 ({size_reduction_pct:.2f}%)")
-    print(f"  - 原始：{original_stats['total_size_bytes'] / 1024:.2f} KB")
-    print(f"  - 简化：{simplified_stats['total_size_bytes'] / 1024:.2f} KB")
-    print(f"Tokens 减少：{token_reduction:,} ({token_reduction_pct:.2f}%)")
-    print(f"  - 原始：{original_stats['total_tokens']:,} tokens")
-    print(f"  - 简化：{simplified_stats['total_tokens']:,} tokens")
-    print()
-
-    # 逐条展示
-    print("=== 逐条简化效果 ===")
-    print(f"{'序号':<6} {'原始消息':<12} {'简化后':<12} {'减少':<10} {'原始 Tokens':<15} {'简化后':<15}")
-    print("-" * 75)
-
-    for i, item_data in enumerate(simplified_data):
-        orig = item_data["original"]
-        simp_traj = item_data["simplified_trajectory"]
-        orig_traj = orig.get("trajectory", {})
-        orig_msgs = len(orig_traj.get("messages", []))
-        simp_msgs = len(simp_traj.get("messages", [])) if isinstance(simp_traj, dict) else 0
-
-        orig_tokens = count_tokens_in_trajectory(orig_traj)
-        simp_tokens = count_tokens_in_trajectory(simp_traj) if isinstance(simp_traj, dict) else 0
-
-        msg_diff = orig_msgs - simp_msgs
-        token_diff = orig_tokens - simp_tokens
-
-        print(f"{i+1:<6} {orig_msgs:<12} {simp_msgs:<12} {msg_diff:<10} {orig_tokens:<15} {simp_tokens:<15}")
+    for test in tests:
+        try:
+            test()
+            passed += 1
+        except Exception as e:
+            print(f"✗ {test.__name__} 失败：{e}")
+            failed += 1
 
     print()
     print("=" * 60)
-    print("测试完成")
+    print(f"测试完成：{passed} 通过，{failed} 失败")
     print("=" * 60)
 
 
 if __name__ == "__main__":
-    test_trajectory_simplifier()
+    run_all_tests()
