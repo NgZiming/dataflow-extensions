@@ -53,7 +53,7 @@ SERVING_REGISTRY = {
         "APIVLMServing_openai",
     ),
     "CLIOpenClawServing": (
-        "dataflow.serving.cli_openclaw_serving",
+        "dataflow.serving.agent.cli_openclaw_serving",
         "CLIOpenClawServing",
     ),
 }
