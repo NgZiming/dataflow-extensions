@@ -122,6 +122,16 @@ class TrajectoryFormatConverterOperator(OperatorABC):
 
         role = message.get("role", "unknown")
 
+        # 过滤掉 role 为 "unknown" 的消息
+        if role == "unknown":
+            return None
+
+        # 过滤掉内容为 "/new" 的用户消息
+        if role == "user":
+            content = message.get("content", "")
+            if content == "/new":
+                return None
+
         # 处理 toolResult 特殊格式
         if role == "toolResult":
             tool_name = message.get("toolName", "unknown_tool")

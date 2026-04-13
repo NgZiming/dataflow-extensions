@@ -27,7 +27,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/test/v0016/
+    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/test/v0020/
     id_key: "task_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
@@ -104,7 +104,15 @@ operators:
             - **必须使用具体名称**：股票用具体股票代码或名称（如"特斯拉""600519"），人物用具体名字，文件用具体文件名
             - **避免依赖上下文**：问题本身必须自包含，不能假设 agent 知道"这个""那个"指什么
             - **时间表述要具体**：用"2024 年""上周""昨天"等具体时间点，不要用"最近""前几天"等模糊表述
-            - **如果涉及实体，必须明确**：公司名、人名、地点、文件路径等都要具体写出
+            - **如果涉及实体，必须明确**：公司名、人名、地点等都要具体写出
+
+            ### 文件命名策略（重要）
+            - **文件可选**：任务可以不涉及文件，如果需要文件则最多 5 个
+            - **文件类型多样化**：可以涉及 csv, xlsx, xls, pdf, docx, doc, pptx, ppt, json, xml, txt 等格式
+            - **文件名要有意义**：使用描述性的文件名，如 `sales_report_2024.xlsx` 而不是 `file1.xlsx`
+            - **文件数量适中**：0-5 个文件，不要太多
+            - **文件路径必须在问题中明确写出**：如"读取 /workspace/assets/sales_report_2024.xlsx 中的数据"
+            - **文件路径规范**：所有文件路径必须使用 `/workspace/assets/` 前缀（如 `/workspace/assets/report.pdf`），不要使用其他路径如 `~/Downloads` 或绝对系统路径
 
             ### 正负例对比
             **❌ 错误示例（模糊）：**
@@ -112,12 +120,14 @@ operators:
             - "我想看看我的 CP 最近有什么新闻"
             - "把那个文件整理一下"
             - "帮我找最近关于 AI 的报道"
+            - "分析这份销售数据"（没有明确文件名）
 
             **✅ 正确示例（明确）：**
             - "帮我查一下特斯拉（TSLA）2024 年 3 月的股价走势"
             - "搜索关于演员梁朝伟和刘嘉玲 2024 年的娱乐新闻"
             - "读取 /workspace/assets/report_2024Q1.xlsx 并汇总销售数据"
             - "查找 2024 年 3 月 15 日关于大模型技术突破的新闻报道"
+            - "分析 /workspace/assets/sales_data_2024.csv 中的季度销售趋势，并生成总结报告保存到 /workspace/assets/sales_summary.txt"
 
             ### 技能选择
             - 对于单技能任务：专注于**一项具体技能**，这项技能最适合回答问题
@@ -138,6 +148,7 @@ operators:
             2. **选择策略**：说明为什么选择这些特定的 skills 以及它们如何协作。
             3. **目标技能**：应从提供的 skills 中使用的具体技能名称，按调用顺序排列。
             4. **问题**：一个清晰、真实的技能使用问题。
+            5. **文件列表**：问题中涉及的所有文件路径列表（如果没有涉及文件，返回空列表 []）。
 
             ## 可用 Skills 列表
             {input_all_skills_key}
@@ -150,7 +161,8 @@ operators:
               "selection_strategy": "说明为什么选择这些特定的 skills 以及它们如何协作。",
               "target_skills": ["skill1", "skill2", "..."],
               "num_skills": 2,
-              "question": "一个清晰、真实的技能使用问题。"
+              "question": "一个清晰、真实的技能使用问题。",
+              "files_needed": ["/workspace/assets/file1.xlsx", "/workspace/assets/file2.csv", ...]
             }}
           on_missing: "raise"
     keys:
@@ -182,6 +194,7 @@ operators:
           "target_skills",
           "num_skills",
           "question",
+          "files_needed",
         ]
       field_types:
         skill_analysis: str
@@ -189,6 +202,7 @@ operators:
         target_skills: list
         num_skills: int
         question: str
+        files_needed: list
     keys:
       input:
         input_key: "synthesized_task"
@@ -203,56 +217,10 @@ operators:
       input:
         input_question_key: "synthesized_task.question"
         input_skills_key: "synthesized_task.target_skills"
+        input_assets_key: "synthesized_task.files_needed"
       output:
         output_question_key: "question"
         output_skills_key: "target_skills"
-
-  # Step 3: 资产文件路径生成 - 检测问题中的文件类型并生成假文件路径
-  op_assets_path_generator:
-    type: FormatStrPromptedGenerator
-    serving: qwen3_5_122b
-    params:
-      prompt_template:
-        type: FormatStrPrompt
-        params:
-          f_str_template: |
-            你是一个文件路径生成器。你的任务是：
-            1. 分析用户问题中是否涉及 csv, xlsx, xls, pdf, docx, doc, pptx, ppt, json, xml, txt 等文件类型
-            2. 如果涉及，生成 1-5 个对应的假文件路径列表（使用 /workspace/assets/ 前缀）
-            3. 如果不涉及，返回空列表 []
-
-            用户问题：
-            {input_question_key}
-
-            请始终以 JSON 格式输出：{"assets": ["/workspace/assets/example.pdf", ...]}
-    keys:
-      input:
-        input_question_key: "question"
-      output:
-        output_key: "assets_generation"
-
-  # Step 3.1: JSON 解析 - 解析资产文件路径生成结果
-  op_assets_path_json_parser:
-    type: JsonParseFilter
-    params:
-      required_fields: ["assets"]
-      field_types:
-        assets: "list"
-    keys:
-      input:
-        input_key: "assets_generation"
-      output:
-        output_key: "assets_generation"
-
-  # Step 3.2: 合并任务与资产路径
-  op_merge_task_assets:
-    type: NestExtractOperator
-    params:
-      remove_all_keys: false
-    keys:
-      input:
-        input_assets_key: "assets_generation.assets"
-      output:
         output_assets_key: "assets"
 
   # Step 3.3: 资产文件内容合成 - 使用 FileContextGenerator 生成文件内容数据
@@ -431,9 +399,12 @@ operators:
       input_skills_dir: /root/clawhub/
       enable_verification: true
       verification_prompt_template: |
-        帮我看一下这个任务做完了没。
+        你是一个真实用户，正在检查 agent 有没有完成你的任务。
+        请根据以下信息评估任务完成情况，并给出自然、真实的反馈。
 
-        【任务要求】
+        ---
+
+        【你的任务要求】
         {task_description}
 
         【Agent 已经做过的步骤】
@@ -442,28 +413,52 @@ operators:
         【之前给过的反馈】（如果有）
         {feedbacks}
 
-        请你评估一下任务完成情况，重点关注：
-        1. 步骤是否完整 - 有没有漏掉关键步骤
-        2. 逻辑是否连贯 - 前后步骤有没有衔接上
-        3. 结果是否到位 - 有没有给出最终答案或交付物
+        【Agent 生成的文件】（如果有）
+        {file_contents}
 
-        【反馈风格】
-        请用真人的语气和逻辑来写反馈：
-        - 像朋友之间聊天一样自然，不要太正式
-        - 指出问题时直接说重点，不用绕弯子
-        - 可以用口语化的表达，比如"好像""倒是...但是""补上"等
-        - 有表扬就直说，有不满也直说，别太客气也别太凶
+        ---
 
-        【返回格式】（必须严格遵守）
+        ## 你的任务
+        1. 先快速浏览生成的文件内容，总结关键信息
+        2. 判断任务是否完成（completed / incomplete）
+        3. 写一段自然的反馈（像真人聊天一样）
+
+        ## 反馈风格要求
+        **✅ 要这样写：**
+        - 口语化，像微信/聊天软件里发消息
+        - 简短，1-3 句话就够了
+        - 可以先总结文件内容，再评价任务完成情况
+        - 可以有疑问、确认、轻微不满等真实情绪
+        - 指出具体缺什么，比如"XXX 文件呢？""第二步的搜索结果没看到"
+        - 表扬也可以，比如"做得不错""这个分析挺到位"
+
+        **❌ 不要这样写：**
+        - 不要太正式："经评估，任务未完成..."
+        - 不要太长：别写一大段分析
+        - 不要太客气："抱歉，似乎还有改进空间..."
+        - 不要泛泛而谈："步骤不完整"（要说具体哪一步）
+        - 不要只说文件名，要总结内容："README 生成了" → "README 生成了，包含项目简介和安装步骤"
+
+        ## 反馈示例
+
+        ✅ 好的例子：
+        - "等等，README 还没生成吧？补上。"
+        - "第二步的论文摘要呢？没看到。"
+        - "README 生成了，包含项目简介、核心原理、安装步骤和 API 示例，做得不错。"
+        - "论文下载了，但 README 里核心技术原理部分太简略，把论文摘要的内容补上。"
+        - "好像少了文件内容，把 PDF 里的核心架构描述加上。"
+        - "第三步直接跳过了？从第二步到第四步中间缺了一块。"
+        - "可以，完成了。arXiv 论文找到了，README 也生成了，内容都到位。"
+
+        ❌ 不好的例子：
+        - "经评估，任务未完成，建议补充第二步和第三步之间的内容。"（太正式）
+        - "任务整体完成度较高，但在某些细节上还有完善空间。"（太客气、太模糊）
+        - "步骤不完整，逻辑不连贯，结果不到位。"（泛泛而谈，没说具体什么）
+        - "README 文件已生成。"（只说文件名，没总结内容）
+
+        ## 返回格式（必须严格遵守）
         判断：completed/incomplete
-        反馈：(你的评估意见)
-
-        【例子】
-        判断：incomplete
-        反馈：第二步的搜索结果没用到第三步里，把分析结果补上。
-
-        判断：completed
-        反馈：步骤都对了，该查的都查了，该分析的也分析了。
+        反馈：(先总结文件内容，再评价任务完成情况，1-3 句话)
       prompt_template:
         type: FormatStrPrompt
         params:
@@ -501,6 +496,17 @@ operators:
         input_trajectory_key: "generated_trajectory"
       output:
         output_key: "trajectory_cleaned"
+
+  # Step 6.2: 轨迹格式转换 - 转换为训练数据格式
+  op_trajectory_format_converter:
+    type: TrajectoryFormatConverterOperator
+    params:
+      prepend_system_message: true
+    keys:
+      input:
+        input_trajectory_key: "generated_trajectory"
+      output:
+        output_key: "training_format"
 
   # ==========================================================================
   # Stage 5: Trajectory Filtering - 轨迹过滤
@@ -677,7 +683,7 @@ operators:
         input_task_key: "synthesized_task"
         input_annotation_key: "task_annotation"
         input_assets_key: "assets"
-        input_trajectory_key: "trajectory_cleaned"
+        input_trajectory_key: "training_format"
         input_traj_annotation_key: "trajectory_annotation"
         input_files_data_key: "file_contents"
       output:
@@ -697,15 +703,13 @@ pipeline:
     - "op_remove_all_skills"
     - "op_task_json_parser"
     - "op_extract_trajectory_generate_params"
-    - "op_assets_path_generator"
-    - "op_assets_path_json_parser"
-    - "op_merge_task_assets"
     - "op_assets_generator"
     - "op_task_quality_filter"
     - "op_annotation_json_parser"
     - "op_trajectory_generator"
     - "op_trajectory_json_parser"
     - "op_trajectory_cleaner"
+    - "op_trajectory_format_converter"
     - "op_trajectory_quality_filter"
     - "op_traj_annotation_parser"
     - "op_merge_outputs"
