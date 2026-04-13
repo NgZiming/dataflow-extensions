@@ -108,7 +108,9 @@ operators:
 
             ### 文件命名策略（重要）
             - **文件可选**：任务可以不涉及文件，如果需要文件则最多 5 个
-            - **文件类型多样化**：可以涉及 csv, xlsx, xls, pdf, docx, doc, pptx, ppt, json, xml, txt 等格式
+            - **⚠️ 目前仅支持以下文件类型**：csv, xlsx, xls, pdf, docx, pptx, json, xml, txt, md, py, js, ts, log
+            - **⚠️ 不支持的文件类型**：图片（jpg/png/gif）、压缩包（zip/tar）、二进制文件（exe/dll 等）、视频音频文件
+            - **⚠️ 禁止涉及图片文件夹**：不要生成涉及 `*-images`、`images/`、`photos/`、`pictures/` 等图片文件夹的任务
             - **文件名要有意义**：使用描述性的文件名，如 `sales_report_2024.xlsx` 而不是 `file1.xlsx`
             - **文件数量适中**：0-5 个文件，不要太多
             - **文件路径必须在问题中明确写出**：如"读取 /workspace/assets/sales_report_2024.xlsx 中的数据"
