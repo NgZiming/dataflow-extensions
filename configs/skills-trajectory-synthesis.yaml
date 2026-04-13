@@ -27,7 +27,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/test/v0023/
+    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/test/v0025/
     id_key: "task_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
@@ -105,6 +105,12 @@ operators:
             - **避免依赖上下文**：问题本身必须自包含，不能假设 agent 知道"这个""那个"指什么
             - **时间表述要具体**：用"2024 年""上周""昨天"等具体时间点，不要用"最近""前几天"等模糊表述
             - **如果涉及实体，必须明确**：公司名、人名、地点等都要具体写出
+            - **禁止生成假的网页地址**：
+              - 不要编造 `https://xxx.com` 等虚假域名
+              - 如果涉及网站，只使用真实存在的**主域名或首页**（如 `https://www.baidu.com`、`https://github.com`）
+              - **不要添加具体的子路径**：避免生成 `https://www.example.com/some-specific-page` 这种可能不存在的页面路径
+              - 如果任务需要访问具体页面，使用已知的真实 URL（如官方文档链接、知名文章的固定链接）
+              - 或者让 agent 自己去搜索/find 具体页面，而不是在问题中预设路径
 
             ### 文件命名策略（重要）
             - **文件可选**：任务可以不涉及文件，如果需要文件则最多 5 个
