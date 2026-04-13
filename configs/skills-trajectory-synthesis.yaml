@@ -27,7 +27,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/test/v0020/
+    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/test/v0023/
     id_key: "task_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
@@ -473,16 +473,6 @@ operators:
       output:
         output_key: "generated_trajectory"
 
-  # Step 6: JSON 解析 - 解析轨迹
-  op_trajectory_json_parser:
-    type: JsonParseFilter
-    params: {}
-    keys:
-      input:
-        input_key: "generated_trajectory"
-      output:
-        output_key: "generated_trajectory"
-
   # Step 6.1: 轨迹清理 - 使用 OpenClawTrajectorySimplifierOperator 简化轨迹
   op_trajectory_cleaner:
     type: OpenClawTrajectorySimplifierOperator
@@ -707,7 +697,6 @@ pipeline:
     - "op_task_quality_filter"
     - "op_annotation_json_parser"
     - "op_trajectory_generator"
-    - "op_trajectory_json_parser"
     - "op_trajectory_cleaner"
     - "op_trajectory_format_converter"
     - "op_trajectory_quality_filter"
