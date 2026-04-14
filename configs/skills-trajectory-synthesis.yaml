@@ -15,7 +15,7 @@ data_source:
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
     s3_paths:
-      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/test-data.jsonl
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/datasets/start-data-00000001.jsonl
     format_type: "jsonl"
     cache_dir: /data/wuziming/tmp
     cache_max_size_gb: 300
@@ -27,7 +27,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/test/v0028/
+    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/200m_part_00000001/v0001/
     id_key: "task_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
@@ -40,7 +40,7 @@ serving:
     params:
       api_url: "http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions"
       model_name: "/data/share/models/Qwen3.5-122B-A10B/"
-      max_workers: 10
+      max_workers: 60
       max_completion_tokens: 16384
       read_timeout: 600
       temperature: 0.7
@@ -57,12 +57,13 @@ serving:
       agent_id: main
       timeout: 1200
       create_if_missing: True
-      max_workers: 10
+      max_workers: 60
+      skill_base_dir: "/root/clawhub"
       verification_api_key: "EMPTY"
       verification_base_url: "http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions"
       verification_client_params:
         model: "/data/share/models/Qwen3.5-122B-A10B/"
-        max_tokens: 4096
+        max_tokens: 8192
 
 # ==================== Operators ====================
 operators:
@@ -452,7 +453,6 @@ operators:
     type: FormatStrPromptedAgenticGenerator
     serving: openclaw
     params:
-      input_skills_dir: /root/clawhub/
       enable_verification: true
       verification_prompt_template: |
         你是一个真实用户，正在检查 agent 有没有完成你的任务。
@@ -759,5 +759,5 @@ pipeline:
     - "op_traj_annotation_parser" # 12
     - "op_merge_outputs" # 13
   execution:
-    partitions: 1
-    max_parallelism: 4
+    partitions: 100
+    max_parallelism: 20

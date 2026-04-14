@@ -168,6 +168,34 @@ class TrajectoryFormatConverterOperator(OperatorABC):
         }
         mapped_role = role_map.get(role, role)
 
+        # 特殊处理：role='tool' 的消息直接提取字段
+        if mapped_role == "tool":
+            tool_name = msg.get("name", "unknown_tool")
+            tool_call_id = msg.get("tool_call_id", "no_id")
+            content = msg.get("content", "")
+
+            if isinstance(content, list):
+                text_parts = []
+                for item in content:
+                    if isinstance(item, dict) and item.get("type") == "text":
+                        text_parts.append(item.get("text", ""))
+                    elif isinstance(item, str):
+                        text_parts.append(item)
+                content = " ".join(text_parts).strip()
+            elif isinstance(content, (dict, list)):
+                content = json.dumps(content, ensure_ascii=False)
+
+            result = {
+                "role": "tool",
+                "name": tool_name,
+                "tool_call_id": tool_call_id,
+                "content": str(content),
+            }
+            # 保留 session_id 字段
+            if "session_id" in msg:
+                result["session_id"] = msg["session_id"]
+            return result
+
         # 处理 thinking/thought 内容
         reasoning_content = msg.get("thought")
 
