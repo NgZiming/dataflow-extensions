@@ -71,6 +71,7 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
         remove_session_init_tools: bool = True,
         compress_to_list: bool = True,
         add_subagent_marker: bool = True,
+        filter_empty_trajectories: bool = True,
     ):
         """
         初始化轨迹简化操作符。
@@ -85,6 +86,7 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
             remove_session_init_tools: 是否删除 Session 初始化的工具调用
             compress_to_list: 是否压缩为列表格式 (list[str])
             add_subagent_marker: 是否添加 subagent 标记
+            filter_empty_trajectories: 是否过滤掉空轨迹 (messages=0 或 is_completed=False)
         """
         self.logger = get_logger()
         self.logger.info(
@@ -102,6 +104,7 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
         self.remove_session_init_tools = remove_session_init_tools
         self.compress_to_list = compress_to_list
         self.add_subagent_marker = add_subagent_marker
+        self.filter_empty_trajectories = filter_empty_trajectories
 
         # Session 初始化文件路径模式
         self.session_init_patterns = [
@@ -316,11 +319,15 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
 
             # 添加 session 标记和内容
             if current_content_parts:
-                is_subagent = (
-                    "subagent" in msg_session_id.lower()
-                    or "worker" in msg_session_id.lower()
-                )
-                marker = self._build_session_marker(msg_session_id, is_subagent)
+                # 处理 msg_session_id 可能为 None 的情况
+                if msg_session_id:
+                    is_subagent = (
+                        "subagent" in str(msg_session_id).lower()
+                        or "worker" in str(msg_session_id).lower()
+                    )
+                    marker = self._build_session_marker(msg_session_id, is_subagent)
+                else:
+                    marker = ""
                 for content in current_content_parts:
                     lines.append(marker + content + topology_suffix)
 
@@ -496,6 +503,7 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
         rtn: list[dict] = []
         total_count = len(df)
         filtered_count = 0
+        empty_filtered = 0
 
         for x in df.to_dict(orient="records"):
             try:
@@ -513,6 +521,20 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
                         rtn.append(x)
                         continue
 
+                # 过滤空轨迹（如果启用）
+                if self.filter_empty_trajectories:
+                    messages = trajectory.get("messages", [])
+                    is_completed = trajectory.get("is_completed", False)
+
+                    if not messages or not is_completed:
+                        self.logger.info(
+                            f"Filtering empty/incomplete trajectory: "
+                            f"task_id={trajectory.get('task_id', 'unknown')[:20]}..., "
+                            f"messages={len(messages)}, is_completed={is_completed}"
+                        )
+                        empty_filtered += 1
+                        continue
+
                 simplified_trajectory = self.filter_trajectory(trajectory)
                 x[self.output_key] = simplified_trajectory
                 filtered_count += 1
@@ -524,6 +546,7 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
         stats = [
             f"Total: {total_count}",
             f"Filtered: {filtered_count}",
+            f"Empty/Incomplete filtered: {empty_filtered}",
         ]
         self.logger.info("Simplification complete. " + ", ".join(stats))
 
