@@ -27,7 +27,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/test/v0025/
+    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/test/v0027/
     id_key: "task_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
@@ -697,19 +697,19 @@ operators:
 pipeline:
   type: "PartitionPipelineParallelRun"
   steps:
-    - "op_task_synthesis"
-    - "op_remove_all_skills"
-    - "op_task_json_parser"
-    - "op_extract_trajectory_generate_params"
-    - "op_assets_generator"
-    - "op_task_quality_filter"
-    - "op_annotation_json_parser"
-    - "op_trajectory_generator"
-    - "op_trajectory_cleaner"
-    - "op_trajectory_format_converter"
-    - "op_trajectory_quality_filter"
-    - "op_traj_annotation_parser"
-    - "op_merge_outputs"
+    - "op_task_synthesis" # 1
+    - "op_remove_all_skills" # 2
+    - "op_task_json_parser" # 3
+    - "op_extract_trajectory_generate_params" # 4
+    - "op_assets_generator" # 5
+    - "op_task_quality_filter" # 6
+    - "op_annotation_json_parser" # 7
+    - "op_trajectory_generator" # 8
+    - "op_trajectory_cleaner" # 9
+    - "op_trajectory_format_converter" # 10
+    - "op_trajectory_quality_filter" # 11
+    - "op_traj_annotation_parser" # 12
+    - "op_merge_outputs" # 13
   execution:
     partitions: 1
     max_parallelism: 4
