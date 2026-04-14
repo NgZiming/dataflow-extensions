@@ -27,7 +27,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/test/v0027/
+    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/test/v0028/
     id_key: "task_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
@@ -273,7 +273,7 @@ operators:
       input:
         input_question_key: "synthesized_task.question"
         input_skills_key: "synthesized_task.target_skills"
-        input_assets_key: "synthesized_task.files_to_read" # 只提取需要创建的文件
+        input_assets_key: "synthesized_task.files_to_read" # 提取参考文件，后续生成内容给 agent 读取
       output:
         output_question_key: "question"
         output_skills_key: "target_skills"
@@ -718,7 +718,7 @@ operators:
       output:
         output_key: "trajectory_annotation"
 
-  # Step 10: 合并所有输出（只包含需要创建的文件）
+  # Step 10: 合并所有输出（包含参考文件及其内容）
   op_merge_outputs:
     type: NestExtractOperator
     params:
@@ -728,10 +728,10 @@ operators:
         input_task_id_key: "task_id"
         input_task_key: "synthesized_task"
         input_annotation_key: "task_annotation"
-        input_assets_key: "synthesized_task.files_to_read" # 只保留需要创建的文件列表
+        input_assets_key: "synthesized_task.files_to_read" # 参考文件列表
         input_trajectory_key: "training_format"
         input_traj_annotation_key: "trajectory_annotation"
-        input_files_data_key: "file_contents"
+        input_files_data_key: "file_contents" # 参考文件的内容
       output:
         output_task_id_key: "task_id"
         output_task_key: "task"
