@@ -148,12 +148,16 @@ class TrajectoryFormatConverterOperator(OperatorABC):
             elif isinstance(content, (dict, list)):
                 content = json.dumps(content, ensure_ascii=False)
 
-            return {
+            result = {
                 "role": "tool",
                 "name": tool_name,
                 "tool_call_id": tool_call_id,
                 "content": str(content),
             }
+            # 保留 session_id 字段
+            if "session_id" in msg:
+                result["session_id"] = msg["session_id"]
+            return result
 
         # 标准 role 映射
         role_map = {
@@ -228,6 +232,11 @@ class TrajectoryFormatConverterOperator(OperatorABC):
                     tool_msg["id"] = tr["id"]
                 if tr.get("parentId"):
                     tool_msg["parentId"] = tr["parentId"]
+                # 传递 session_id（优先使用 tr 的，否则使用父消息的）
+                if tr.get("session_id"):
+                    tool_msg["session_id"] = tr["session_id"]
+                elif "session_id" in msg:
+                    tool_msg["session_id"] = msg["session_id"]
 
                 formatted_tool_results.append(tool_msg)
 
@@ -253,6 +262,10 @@ class TrajectoryFormatConverterOperator(OperatorABC):
 
         # 构建结果消息
         result_msg: dict[str, Any] = {"role": mapped_role}
+
+        # 保留 session_id 字段（如果原始消息中有）
+        if "session_id" in msg:
+            result_msg["session_id"] = msg["session_id"]
 
         if content:
             result_msg["content"] = content
@@ -802,8 +815,14 @@ class TrajectoryFormatConverterOperator(OperatorABC):
         # 转换 messages
         final_messages = []
 
-        # 添加 system message
-        if self.prepend_system_message and system_prompt:
+        # 检查原始消息中是否已有 system message
+        has_existing_system = any(
+            isinstance(msg, dict) and msg.get("role") == "system" for msg in messages
+        )
+
+        # 只有在以下情况才添加 system message：
+        # 1. prepend_system_message=True 且原始消息中没有 system message
+        if self.prepend_system_message and system_prompt and not has_existing_system:
             final_messages.append({"role": "system", "content": system_prompt})
 
         # 转换每条消息
