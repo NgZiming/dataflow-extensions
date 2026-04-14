@@ -1,5 +1,5 @@
 """
-OpenClawTrajectorySimplifierOperator 测试
+OpenClawTrajectorySimplifierFilter 测试
 
 测试新的 TrajectoryDict 格式的简化效果。
 """
@@ -28,7 +28,7 @@ spec = importlib.util.spec_from_file_location(
 module = importlib.util.module_from_spec(spec)
 sys.modules["openclaw_trajectory_simplifier"] = module
 spec.loader.exec_module(module)
-OpenClawTrajectorySimplifierOperator = module.OpenClawTrajectorySimplifierOperator
+OpenClawTrajectorySimplifierFilter = module.OpenClawTrajectorySimplifierFilter
 
 
 def calculate_size(obj: object) -> int:
@@ -123,7 +123,7 @@ def test_basic_simplification():
         "errors": [],
     }
 
-    operator = OpenClawTrajectorySimplifierOperator(
+    operator = OpenClawTrajectorySimplifierFilter(
         remove_message_types=[
             "session",
             "model_change",
@@ -193,7 +193,7 @@ def test_compress_to_list():
         "errors": [],
     }
 
-    operator = OpenClawTrajectorySimplifierOperator(
+    operator = OpenClawTrajectorySimplifierFilter(
         compress_to_list=True,  # 压缩为列表
         clean_thinking=False,
         add_subagent_marker=False,
@@ -265,7 +265,7 @@ def test_remove_session_init_tools():
         "errors": [],
     }
 
-    operator = OpenClawTrajectorySimplifierOperator(
+    operator = OpenClawTrajectorySimplifierFilter(
         remove_session_init_tools=True,
         compress_to_list=False,
     )
@@ -307,7 +307,7 @@ def test_clean_approval_pending():
         "errors": [],
     }
 
-    operator = OpenClawTrajectorySimplifierOperator(
+    operator = OpenClawTrajectorySimplifierFilter(
         clean_approval_pending=True,
         compress_to_list=False,
     )
@@ -346,7 +346,7 @@ def test_tool_result_format():
         "errors": [],
     }
 
-    operator = OpenClawTrajectorySimplifierOperator(
+    operator = OpenClawTrajectorySimplifierFilter(
         compress_to_list=True,
     )
 
@@ -377,7 +377,7 @@ def test_empty_trajectory():
         "errors": [],
     }
 
-    operator = OpenClawTrajectorySimplifierOperator(
+    operator = OpenClawTrajectorySimplifierFilter(
         compress_to_list=True,
     )
 
@@ -405,7 +405,7 @@ def test_with_errors():
         "errors": ["Error 1: File not found", "Error 2: Permission denied"],
     }
 
-    operator = OpenClawTrajectorySimplifierOperator(
+    operator = OpenClawTrajectorySimplifierFilter(
         keep_errors=True,
         compress_to_list=True,
     )
@@ -421,7 +421,7 @@ def test_with_errors():
 def run_all_tests():
     """运行所有测试"""
     print("=" * 60)
-    print("OpenClawTrajectorySimplifierOperator 测试")
+    print("OpenClawTrajectorySimplifierFilter 测试")
     print("=" * 60)
     print()
 

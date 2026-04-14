@@ -21,7 +21,7 @@ from dataflow.utils.storage import DataFlowStorage
 
 
 @OPERATOR_REGISTRY.register()
-class OpenClawTrajectorySimplifierOperator(OperatorABC):
+class OpenClawTrajectorySimplifierFilter(OperatorABC):
     """
     轨迹简化操作符，使用规则直接简化 Agent 轨迹 JSON。
 
@@ -90,7 +90,7 @@ class OpenClawTrajectorySimplifierOperator(OperatorABC):
         """
         self.logger = get_logger()
         self.logger.info(
-            "Initializing OpenClawTrajectorySimplifierOperator (Identity-Injected String Version)"
+            "Initializing OpenClawTrajectorySimplifierFilter (Identity-Injected String Version)"
         )
 
         self.remove_message_types = (
