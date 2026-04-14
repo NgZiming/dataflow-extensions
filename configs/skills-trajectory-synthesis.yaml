@@ -99,6 +99,45 @@ operators:
             - 问题应听起来自然真实，就像有人真正需要完成任务时提出的
             - 考虑常见的使用案例、问题或工作流，这些需要使用 skills 提供的功能
 
+            ### ⚠️ 禁止修改配置文件（重要）
+            - **严禁涉及修改任何配置文件**：任务不能要求修改 `openclaw.json`、`config.json`、`settings.json` 或任何其他配置文件
+            - **禁止修改系统配置**：不要生成涉及修改系统设置、环境变量、权限配置等任务
+            - **禁止修改 Agent 配置**：不要生成修改 `AGENTS.md`、`SOUL.md`、`USER.md`、`MEMORY.md` 等 Agent 核心配置文件的任务
+            - **禁止修改技能配置**：不要生成修改技能定义、技能配置、插件配置等任务
+            - **允许的操作**：可以读取配置文件内容用于参考，但不能修改
+            - **替代方案**：如果任务需要配置信息，应该让 agent 读取现有配置，而不是要求修改配置
+
+            ### ⚠️ 禁止使用可能修改配置的技能（重要）
+            - **禁止使用 MCP Server 注入类技能**：任务不能涉及使用会注入、添加、修改 MCP server 配置的技能
+            - **禁止使用插件管理类技能**：不要生成涉及添加、删除、启用、禁用插件或扩展的任务
+            - **禁止使用技能注册类技能**：不要生成涉及注册新技能、更新技能定义、修改技能列表的任务
+            - **禁止使用工具注入类技能**：不要生成涉及添加新工具、修改工具配置、注入工具调用的任务
+            - **禁止使用启动/初始化类技能**：不要生成涉及启动 agent、初始化 session、加载配置的任务
+            - **识别此类技能的特征**：
+              - 技能名称包含：`register`、`add`、`inject`、`install`、`enable`、`configure`、`setup`、`init`
+              - 技能描述包含："添加"、"注入"、"注册"、"安装"、"配置"、"初始化"、"启动"等词汇
+              - 技能功能：修改 `plugins.entries`、`mcp.servers`、`tools.entries` 等配置结构
+            - **允许的技能**：只使用执行具体业务逻辑的技能，如文件操作、数据查询、内容生成、搜索等
+
+            ### 正负例对比
+            **❌ 错误示例（涉及配置修改）：**
+            - "帮我修改 openclaw.json 添加一个新的 API 配置"
+            - "在 AGENTS.md 中添加一个新的技能引用"
+            - "更新 config.json 中的数据库连接字符串"
+            - "修改 SOUL.md 改变 agent 的人格设定"
+            - "使用 mcp_server_add 技能添加一个新的 MCP server"
+            - "通过 plugin_install 技能安装一个新的插件"
+            - "调用 tool_register 注册一个新的工具"
+
+            **✅ 正确示例（不涉及配置修改）：**
+            - "读取 /workspace/assets/config.json 并告诉我当前的 API 配置"
+            - "帮我分析 AGENTS.md 中定义的技能列表"
+            - "从 openclaw.json 中提取 verification_api_key 的值"
+            - "读取 /workspace/assets/settings.json 并生成配置摘要报告"
+            - "使用 file_read 技能读取一个文本文件"
+            - "通过 search_web 技能搜索最新的新闻"
+            - "调用 data_query 技能查询数据库中的记录"
+
             ### 名词明确性（重要）
             - **严禁使用模糊指代**：不要使用"某科技股""我的 CP""那个文件""最近的新闻"等模糊表述
             - **必须使用具体名称**：股票用具体股票代码或名称（如"特斯拉""600519"），人物用具体名字，文件用具体文件名
@@ -121,6 +160,10 @@ operators:
             - **文件数量适中**：0-5 个文件，不要太多
             - **文件路径必须在问题中明确写出**：如"读取 /workspace/assets/sales_report_2024.xlsx 中的数据"
             - **文件路径规范**：所有文件路径必须使用 `/workspace/assets/` 前缀（如 `/workspace/assets/report.pdf`），不要使用其他路径如 `~/Downloads` 或绝对系统路径
+            - **⚠️ 区分文件类型（重要）**：
+              - `files_to_create`：agent 需要**创建/生成/保存**的文件（如生成的报告、分析结果、新文档等）
+              - `files_to_read`：问题中提到的**参考文件**（如"读取 xxx 文件"、"分析 xxx 数据"中的源文件）
+              - 只有 `files_to_create` 需要后续生成文件内容，`files_to_read` 不需要
 
             ### 正负例对比
             **❌ 错误示例（模糊）：**
@@ -156,7 +199,9 @@ operators:
             2. **选择策略**：说明为什么选择这些特定的 skills 以及它们如何协作。
             3. **目标技能**：应从提供的 skills 中使用的具体技能名称，按调用顺序排列。
             4. **问题**：一个清晰、真实的技能使用问题。
-            5. **文件列表**：问题中涉及的所有文件路径列表（如果没有涉及文件，返回空列表 []）。
+            5. **文件列表**：
+               - `files_to_create`：agent 需要创建/生成的文件路径列表（如果没有，返回空列表 []）
+               - `files_to_read`：问题中提到的参考文件路径列表（如果没有，返回空列表 []）
 
             ## 可用 Skills 列表
             {input_all_skills_key}
@@ -170,7 +215,8 @@ operators:
               "target_skills": ["skill1", "skill2", "..."],
               "num_skills": 2,
               "question": "一个清晰、真实的技能使用问题。",
-              "files_needed": ["/workspace/assets/file1.xlsx", "/workspace/assets/file2.csv", ...]
+              "files_to_create": ["/workspace/assets/file1.xlsx", "/workspace/assets/file2.csv", ...],
+              "files_to_read": ["/workspace/assets/source_data.csv", ...]
             }}
           on_missing: "raise"
     keys:
@@ -202,7 +248,8 @@ operators:
           "target_skills",
           "num_skills",
           "question",
-          "files_needed",
+          "files_to_create",
+          "files_to_read",
         ]
       field_types:
         skill_analysis: str
@@ -210,7 +257,8 @@ operators:
         target_skills: list
         num_skills: int
         question: str
-        files_needed: list
+        files_to_create: list
+        files_to_read: list
     keys:
       input:
         input_key: "synthesized_task"
@@ -225,7 +273,7 @@ operators:
       input:
         input_question_key: "synthesized_task.question"
         input_skills_key: "synthesized_task.target_skills"
-        input_assets_key: "synthesized_task.files_needed"
+        input_assets_key: "synthesized_task.files_to_read" # 只提取需要创建的文件
       output:
         output_question_key: "question"
         output_skills_key: "target_skills"
@@ -670,7 +718,7 @@ operators:
       output:
         output_key: "trajectory_annotation"
 
-  # Step 10: 合并所有输出（包含 assets 字段）
+  # Step 10: 合并所有输出（只包含需要创建的文件）
   op_merge_outputs:
     type: NestExtractOperator
     params:
@@ -680,7 +728,7 @@ operators:
         input_task_id_key: "task_id"
         input_task_key: "synthesized_task"
         input_annotation_key: "task_annotation"
-        input_assets_key: "assets"
+        input_assets_key: "synthesized_task.files_to_read" # 只保留需要创建的文件列表
         input_trajectory_key: "training_format"
         input_traj_annotation_key: "trajectory_annotation"
         input_files_data_key: "file_contents"
