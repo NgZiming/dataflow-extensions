@@ -24,7 +24,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/200m_part_00000001/v0011/
+    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/200m_part_00000001/v0012/
     id_key: "task_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
@@ -85,6 +85,19 @@ operators:
         output_task_examples_key: "task_examples"
         output_entity_key: "entity"
 
+  # Step 2.5: 从实体池中随机采样子集（提高实体多样性）
+  # 通用 operator，从 dict 的每个 list value 中采样 N 个元素
+  op_sample_entities:
+    type: RandomFromInputOperator
+    params:
+      sample_size: 8 # 每个分类采样 8 个实体
+    keys:
+      input:
+        input_key: "entity" # 输入：完整的实体池 dict
+        input_hash_key: "task_id" # 使用 task_id 生成确定性种子
+      output:
+        output_key: "sampled_entities"
+
   # Step 3: 从 jsonl 文件随机选择 skills
   op_random_skills:
     type: RandomJsonlChoiceOperator
@@ -131,13 +144,10 @@ operators:
             ### 1. 场景一致性（必须遵守）
             - 任务必须与 `场景类别` 场景完全一致
             - 充分利用 `联想词组` 和 `典型任务示例` 进行创作
-            - 充分利用 `相关实体名称` 中选择相关的实体名称组合任务，从中随机进行选择，减少谈及
-              - 特斯拉
-              - 贵州/茅台
-              - 北京
-              - 上海
-              - 宁德时代
-            - **不要拘束**：可以自己进行联想扩充，不必局限于示例
+            - **从 `相关实体名称` 中随机选择 2-5 个实体**组合到任务中
+              - 优先使用场景中该类别的实体（如金融场景用股票/基金，搜索场景用新闻/网站）
+              - 不要总是用特斯拉/茅台/北京/上海这些高频实体
+              - 可以组合不同类别的实体（如「查询 XX 新闻网站上关于 YY 公司的报道」）
             - 不要选择其他场景的任务
 
             ### 2. 技能选择
@@ -159,8 +169,19 @@ operators:
 
             ### 4. 名词明确性（重要）
             - ❌ **禁止模糊指代**: "某科技股"、"我的 CP"、"那个文件"、"最近的新闻"
-            - ✅ **必须具体**: 股票代码/名称、具体人名、具体文件名、具体时间点
-            - 时间表述："2024 年"、"上周"、"昨天"、"2024 年 3 月"
+            - ✅ **必须具体**: 从 `相关实体名称` 中选择具体的股票代码/名称、人名、文件名，时间需自行生成
+            - **实体使用规范**：
+              - 公司/股票：从实体池的公司/股票类别中随机选择
+              - 文件：使用描述性文件名，如 `sales_report_2024Q1.xlsx` 而不是 `file1.xlsx`
+              - 地点：从实体池的地点类别中随机选择
+            - **时间表达多样性要求**（重要）：
+              - 实体池中没有时间，需要你**自行生成多样化**的时间表达
+              - 年份：随机使用 2022 年、2023 年、2024 年、2025 年（不要固定用某一年）
+              - 月份：1 月 -12 月随机选择（不要总是用 3 月、5 月等少数月份）
+              - 季度：Q1、Q2、Q3、Q4 随机（不要总是 Q1）
+              - 相对时间：上周、上个月、去年、最近、过去 7 天、过去 30 天等
+              - 具体日期：2024 年 3 月 15 日、2023 年 12 月 1 日等
+              - **时间组合要随机**：不要总是"2024 年 3 月"、"2024 年 Q1"这种固定模式
             - **禁止生成虚假 URL**（只使用真实的主域名，如 `https://www.baidu.com`，不要添加具体子路径）
               - 有具体的需求，鼓励 agent 从特定的主页中搜索需要的内容。如：在 github 中搜索能用于前端开发的 repository。
 
@@ -215,9 +236,11 @@ operators:
             - ❌ "使用 mcp_server_add 技能添加一个新的 MCP server" → ✅ "使用 file_read 技能读取一个文本文件"
 
             **正负例对比（名词明确性）**:
-            - ❌ "帮我查一下某科技股最近的股价" → ✅ "帮我查一下特斯拉（TSLA）2024 年 3 月的股价走势"
+            - ❌ "帮我查一下某科技股最近的股价" → ✅ "帮我查一下宁德时代（300750）2024 年 3 月的股价走势"
             - ❌ "我想看看我的 CP 最近有什么新闻" → ✅ "搜索关于演员梁朝伟和刘嘉玲 2024 年的娱乐新闻"
             - ❌ "把那个文件整理一下" → ✅ "读取 /workspace/assets/report_2024Q1.xlsx 并汇总销售数据"
+            - ❌ "查一下茅台的股价" → ✅ "查询贵州茅台（600519）2024 年 Q1 的收盘价和成交量"
+            - ❌ "看看北京天气" → ✅ "查询北京市 2024 年 3 月 15 日的天气预报"
 
             ## 输出格式
 
@@ -248,7 +271,7 @@ operators:
         input_assigned_category_key: "assigned_category"
         input_scene_keywords_key: "scene_keywords"
         input_task_examples_key: "task_examples"
-        input_entity_key: "entity"
+        input_entity_key: "sampled_entities" # 使用采样后的实体池
       output:
         output_key: "synthesized_task"
 
@@ -307,7 +330,7 @@ operators:
         input_question_key: "synthesized_task.question"
         input_skills_key: "synthesized_task.target_skills"
         input_assets_key: "synthesized_task.files_to_read"
-        input_category_key: "scene_label"
+        input_category_key: "scene_label.category"
       output:
         output_id_key: "task_id"
         output_task_key: "task"
@@ -506,6 +529,7 @@ pipeline:
   steps:
     - "op_random_category"
     - "op_scene_label_extract"
+    - "op_sample_entities" # 新增：从实体池中采样子集
     - "op_random_skills"
     - "op_task_synthesis_by_label"
     - "op_remove_all_skills"
