@@ -396,15 +396,25 @@ class ComponentFactory:
             # - generator_fn: 可以通过 generator_fn_ref 指定 "<module>:<function>" 格式
             # - serving: 从 serving 配置中引用
             # - prompt_templates, fields_from_base: 从 params 读取
+
+            # 解析 generator_fn_ref 为实际的函数对象
+            generator_fn = None
+            if config.params.get("generator_fn_ref"):
+                module_path, func_name = config.params["generator_fn_ref"].split(":", 1)
+                module = importlib.import_module(module_path)
+                generator_fn = getattr(module, func_name)
+                if not callable(generator_fn):
+                    raise ValueError(
+                        f"{config.params['generator_fn_ref']} is not callable"
+                    )
+
             params = {
-                "name": config.params.get("name", "generator"),
                 "total_rows": config.params.get("total_rows"),
+                "name": config.params.get("name", "generator"),
+                "generator_fn": generator_fn,  # 已解析的函数对象（必选）
                 "serving": config.params.get("serving_ref"),  # 引用 serving 名称
                 "prompt_templates": config.params.get("prompt_templates", {}),
                 "fields_from_base": config.params.get("fields_from_base", []),
-                "generator_fn_ref": config.params.get(
-                    "generator_fn_ref"
-                ),  # "<module>:<function>" 格式
             }
         elif config.type == "LLMGeneratorDataSource":
             params = {
@@ -417,12 +427,7 @@ class ComponentFactory:
         else:
             raise ValueError(f"Unsupported data_source type: {config.type}")
 
-        ds = ds_class(**{k: v for k, v in params.items() if k != "generator_fn_ref"})
-
-        # 存储 generator_fn_ref 供 build() 时解析
-        if config.type == "GeneratorDataSource" and params.get("generator_fn_ref"):
-            ds._generator_fn_ref = params["generator_fn_ref"]
-
+        ds = ds_class(**params)
         return ds
 
     @staticmethod
@@ -668,43 +673,12 @@ class PipelineConfigLoader:
         return config
 
     def build(self) -> Any:
-        # 1. 创建 DataSource
+        # 1. 创建 DataSource（generator_fn 已在 create_data_source 中解析）
         self.config._data_source = ComponentFactory.create_data_source(
             self.config.data_source
         )
 
-        # 2. 对于 GeneratorDataSource，解析并注入 generator_fn
-        if self.config.data_source.type == "GeneratorDataSource":
-            if (
-                hasattr(self.config._data_source, "_generator_fn_ref")
-                and self.config._data_source._generator_fn_ref
-            ):
-                generator_fn_ref = self.config._data_source._generator_fn_ref
-                try:
-                    module_path, func_name = generator_fn_ref.split(":", 1)
-                    module = importlib.import_module(module_path)
-                    generator_fn = getattr(module, func_name)
-                    if not callable(generator_fn):
-                        raise ValueError(f"{generator_fn_ref} is not callable")
-                    self.config._data_source.generator_fn = generator_fn
-                    self.config._data_source.total_rows = (
-                        self.config.data_source.params.get("total_rows")
-                    )
-                    self.logger.info(
-                        f"Successfully loaded generator_fn from {generator_fn_ref}"
-                    )
-                except Exception as e:
-                    raise ValueError(
-                        f"Failed to load generator_fn from {generator_fn_ref}: {e}. "
-                        f"Please ensure the module path and function name are correct."
-                    )
-            else:
-                raise ValueError(
-                    f"GeneratorDataSource requires 'generator_fn_ref' parameter in YAML config. "
-                    f"Example: generator_fn_ref: 'my_module.generators:my_generator'"
-                )
-
-        # 3. 对于 GeneratorDataSource/LLMGeneratorDataSource，设置 serving 引用
+        # 2. 对于 GeneratorDataSource/LLMGeneratorDataSource，设置 serving 引用
         if self.config.data_source.type in [
             "GeneratorDataSource",
             "LLMGeneratorDataSource",
@@ -721,31 +695,31 @@ class PipelineConfigLoader:
                     serving_ref
                 )
 
-        # 4. 创建 Storage（传入 data_source）
+        # 3. 创建 Storage（传入 data_source）
         self.config._storage = ComponentFactory.create_storage(
             self.config.storage, self.config._data_source
         )
 
-        # 5. 创建 MediaStorage（可选）
+        # 4. 创建 MediaStorage（可选）
         if self.config.media_storage:
             self.config._media_storage = ComponentFactory.create_media_storage(
                 self.config.media_storage
             )
 
-        # 6. 创建 Serving（如果还没创建）
+        # 5. 创建 Serving（如果还没创建）
         for name, serving_config in self.config.serving.items():
             if name not in self.config._serving_map:
                 self.config._serving_map[name] = ComponentFactory.create_serving(
                     serving_config, self.config._media_storage
                 )
 
-        # 7. 创建 Operators
+        # 6. 创建 Operators
         for name, op_config in self.config.operators.items():
             self.config._operator_map[name] = ComponentFactory.create_operator(
                 op_config, self.config._serving_map
             )
 
-        # 8. 创建 Pipeline
+        # 7. 创建 Pipeline
         return self._create_pipeline()
 
     def _create_pipeline(self) -> Any:
