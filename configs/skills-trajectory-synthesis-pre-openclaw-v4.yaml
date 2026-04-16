@@ -14,6 +14,8 @@ data_source:
     name: "task_id_generator"
     total_rows: 1000
     generator_fn_ref: "dataflow_extensions.datasources.random_dict_id:generator"
+    fields_from_base:
+      - task_id
 
 # ==================== 存储 ====================
 storage:

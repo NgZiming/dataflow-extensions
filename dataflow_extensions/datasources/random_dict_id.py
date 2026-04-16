@@ -8,4 +8,4 @@ def generator() -> Generator[dict, None, None]:
         while True:
             yield {"task_id": uuid.uuid4().hex}
 
-    return new_dict
+    return new_dict()
