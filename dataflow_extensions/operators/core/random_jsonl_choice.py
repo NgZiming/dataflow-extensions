@@ -63,9 +63,7 @@ class RandomJsonlChoiceOperator(OperatorABC):
                         obj = json.loads(line)
                         options.append(obj)
                     except json.JSONDecodeError as e:
-                        self.logger.warning(
-                            f"Failed to parse line {line_num}: {e}"
-                        )
+                        self.logger.warning(f"Failed to parse line {line_num}: {e}")
 
         self.logger.info(
             f"Successfully loaded {len(options)} JSON objects from {self.jsonl_file_path}"

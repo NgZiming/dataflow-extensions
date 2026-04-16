@@ -12,7 +12,7 @@ data_source:
   type: "GeneratorDataSource"
   params:
     name: "task_id_generator"
-    total_rows: 1000
+    total_rows: 1000000
     generator_fn_ref: "dataflow_extensions.datasources.random_dict_id:generator"
     fields_from_base:
       - task_id
@@ -24,11 +24,11 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/200m_part_00000001/v0007/
+    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/200m_part_00000001/v0009/
     id_key: "task_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
-    cache_max_size_gb: 300
+    cache_max_size_gb: 100
 
 # ==================== Serving ====================
 serving:
@@ -60,229 +60,8 @@ operators:
     type: RandomChoiceOperator
     params:
       seed: 42
-      options:
-        - {
-            id: 1,
-            category: "搜索查询",
-            intent_definition: "查找外部信息（网页搜索、新闻、资讯、天气等）",
-            keywords:
-              [
-                "搜索",
-                "查询",
-                "查找",
-                "检索",
-                "google",
-                "百度",
-                "新闻",
-                "资讯",
-                "天气",
-                "热搜",
-              ],
-            task_examples:
-              [
-                "搜索特斯拉股价",
-                "查找梁朝伟的新闻",
-                "查询天气预报",
-                "搜索 Python 教程",
-              ],
-          }
-        - {
-            id: 2,
-            category: "数据分析",
-            intent_definition: "对已有数据进行统计/计算/分析/可视化/表格操作",
-            keywords:
-              [
-                "统计",
-                "计算",
-                "分析",
-                "汇总",
-                "Excel",
-                "表格",
-                "CSV",
-                "透视表",
-                "公式",
-                "图表",
-                "趋势",
-              ],
-            task_examples:
-              [
-                "计算月度支出总和",
-                "分析销售数据趋势",
-                "在 Excel 中做透视表",
-                "生成数据图表",
-              ],
-          }
-        - {
-            id: 3,
-            category: "文件文档",
-            intent_definition: "文件操作 + 文档创作（读取/创建/修改各类文件）",
-            keywords:
-              [
-                "读取",
-                "写入",
-                "创建",
-                "修改",
-                "保存",
-                "PDF",
-                "DOCX",
-                "PPTX",
-                "Word",
-                "文件内容",
-              ],
-            task_examples:
-              [
-                "读取 report.pdf 内容",
-                "生成月度报告 PDF",
-                "创建新文件",
-                "写一篇文章",
-              ],
-          }
-        - {
-            id: 4,
-            category: "代码技术",
-            intent_definition: "编写/运行/调试代码或解决技术问题",
-            keywords:
-              [
-                "Python",
-                "脚本",
-                "代码",
-                "运行",
-                "执行",
-                "debug",
-                "编译",
-                "故障排查",
-                "报错",
-              ],
-            task_examples:
-              ["运行 Python 脚本", "调试代码错误", "手机连不上 Wi-Fi 怎么办"],
-          }
-        - {
-            id: 5,
-            category: "商务办公",
-            intent_definition: "日程/邮件/会议/职业相关事务",
-            keywords:
-              [
-                "日程",
-                "日历",
-                "会议",
-                "提醒",
-                "邮件",
-                "简历",
-                "面试",
-                "薪资",
-                "求职",
-              ],
-            task_examples:
-              ["安排下周一的会议", "发送邮件", "修改简历", "查询薪资"],
-          }
-        - {
-            id: 6,
-            category: "生活服务",
-            intent_definition: "购物/日常/家庭/家居相关事务",
-            keywords:
-              [
-                "购物",
-                "商品",
-                "价格",
-                "菜谱",
-                "做饭",
-                "育儿",
-                "宠物",
-                "装修",
-                "家具",
-              ],
-            task_examples:
-              ["比较手机价格", "推荐晚餐食谱", "制定育儿计划", "设计收纳"],
-          }
-        - {
-            id: 7,
-            category: "投资理财",
-            intent_definition: "股票/基金/财务/预算相关查询与分析",
-            keywords:
-              [
-                "股票",
-                "基金",
-                "投资",
-                "理财",
-                "股价",
-                "K 线",
-                "预算",
-                "账单",
-                "信用卡",
-              ],
-            task_examples: ["查询特斯拉股价", "分析基金收益", "整理月度账单"],
-          }
-        - {
-            id: 8,
-            category: "健康医药",
-            intent_definition: "健身/健康/药品/医疗相关事务",
-            keywords:
-              [
-                "健身",
-                "运动",
-                "健康",
-                "药品",
-                "饮食",
-                "体检",
-                "医疗",
-                "减肥",
-                "瑜伽",
-                "卡路里",
-              ],
-            task_examples:
-              [
-                "制定健身计划",
-                "查询感冒药信息",
-                "计算每日卡路里",
-                "推荐体检项目",
-              ],
-          }
-        - {
-            id: 9,
-            category: "学习研究",
-            intent_definition: "学习/考试/论文/文献/研究相关事务",
-            keywords:
-              [
-                "课程",
-                "考试",
-                "作业",
-                "教材",
-                "知识点",
-                "教程",
-                "复习",
-                "论文",
-                "文献",
-                "研究",
-                "学术",
-              ],
-            task_examples:
-              [
-                "整理 Python 笔记",
-                "准备期末考试",
-                "搜索学术论文",
-                "设计实验方案",
-              ],
-          }
-        - {
-            id: 10,
-            category: "娱乐旅行",
-            intent_definition: "娱乐/旅行/社交相关事务",
-            keywords:
-              [
-                "电影",
-                "游戏",
-                "音乐",
-                "书籍",
-                "旅行",
-                "行程",
-                "酒店",
-                "机票",
-                "朋友",
-                "礼物",
-              ],
-            task_examples:
-              ["推荐科幻电影", "规划日本旅行", "预订酒店", "推荐生日礼物"],
-          }
+      options_file: /data/wuziming/scene_entity_pool.json
+      json_key: scene_options
     keys:
       input:
         input_hash_key: "task_id"
@@ -299,10 +78,12 @@ operators:
         input_assigned_category_key: "scene_label.category"
         input_scene_keywords_key: "scene_label.keywords"
         input_task_examples_key: "scene_label.task_examples"
+        input_entity_key: "scene_label.entity"
       output:
         output_assigned_category_key: "assigned_category"
         output_scene_keywords_key: "scene_keywords"
         output_task_examples_key: "task_examples"
+        output_entity_key: "entity"
 
   # Step 3: 从 jsonl 文件随机选择 skills
   op_random_skills:
@@ -341,6 +122,7 @@ operators:
             **场景类别**: {input_assigned_category_key}
             **联想词组**: {input_scene_keywords_key}
             **典型任务示例**: {input_task_examples_key}
+            **相关实体名称**: {input_entity_key}
 
             ---
 
@@ -349,12 +131,13 @@ operators:
             ### 1. 场景一致性（必须遵守）
             - 任务必须与 `场景类别` 场景完全一致
             - 充分利用 `联想词组` 和 `典型任务示例` 进行创作
+            - 充分利用 `相关实体名称` 中选择相关的实体名称组合任务
             - **不要拘束**：可以自己进行联想扩充，不必局限于示例
             - 不要选择其他场景的任务
 
             ### 2. 技能选择
             - **数量**: 随机选择 **0-3 个** skills
-            - **倾向**: 尽量不要为 0，优先选择 `推荐技能` 中的技能
+            - **倾向**: 尽量不要为 0
             - **单技能任务**: 专注于该技能的核心能力，问题清晰具体
             - **多技能任务**: 
               - 技能之间需有明显协作关系，形成逻辑工作流
@@ -460,10 +243,26 @@ operators:
         input_assigned_category_key: "assigned_category"
         input_scene_keywords_key: "scene_keywords"
         input_task_examples_key: "task_examples"
+        input_entity_key: "entity"
       output:
         output_key: "synthesized_task"
 
-  # Step 5: JSON 解析 - 解析任务输出
+  # Step 5: 移除 all_skills（节省 token，此时还是顶层字段）
+  op_remove_all_skills:
+    type: NestExtractOperator
+    params:
+      remove_all_keys: true
+    keys:
+      input:
+        input_id_key: "task_id"
+        input_task_key: "synthesized_task"
+        input_category_key: "scene_label"
+      output:
+        output_id_key: "task_id"
+        output_task_key: "synthesized_task"
+        output_category_key: "scene_label"
+
+  # Step 6: JSON 解析 - 解析任务输出并提取字段
   op_task_json_parser:
     type: JsonParseFilter
     params:
@@ -491,8 +290,8 @@ operators:
       output:
         output_key: "synthesized_task"
 
-  # Step 6: 移除 all_skills（节省 token）
-  op_remove_all_skills:
+  # Step 7: 提取字段到顶层
+  op_extract_task_fields:
     type: NestExtractOperator
     params:
       remove_all_keys: true
@@ -512,7 +311,7 @@ operators:
         output_assets_key: "assets"
         output_category_key: "category"
 
-  # Step 7: 资产文件内容合成
+  # Step 8: 资产文件内容合成
   op_assets_generator:
     type: FileContextGenerator
     serving: qwen3_5_122b
@@ -524,7 +323,7 @@ operators:
       output:
         output_key: "file_contents"
 
-  # Step 8: 任务质量过滤
+  # Step 9: 任务质量过滤
   op_task_quality_filter:
     type: FormatStrPromptedGenerator
     serving: qwen3_5_122b
@@ -650,7 +449,7 @@ operators:
       output:
         output_key: "task_quality"
 
-  op_annotation_json_parser: # Step 9: JSON 解析 - 解析质量评估
+  op_annotation_json_parser: # Step 10: JSON 解析 - 解析质量评估
     type: JsonParseFilter
     params:
       required_fields:
@@ -675,7 +474,7 @@ operators:
       output:
         output_key: "task_quality"
 
-  merge_output: # Step 10: 合并输出字段
+  merge_output: # Step 11: 合并输出字段
     type: NestExtractOperator
     params:
       remove_all_keys: true
@@ -704,12 +503,13 @@ pipeline:
     - "op_scene_label_extract"
     - "op_random_skills"
     - "op_task_synthesis_by_label"
-    - "op_task_json_parser"
     - "op_remove_all_skills"
+    - "op_task_json_parser"
+    - "op_extract_task_fields"
     - "op_assets_generator"
     - "op_task_quality_filter"
     - "op_annotation_json_parser"
     - "merge_output"
   execution:
-    partitions: 1
-    max_parallelism: 1
+    partitions: 100
+    max_parallelism: 10
