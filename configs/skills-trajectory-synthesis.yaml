@@ -27,7 +27,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/200m_part_00000001/v0001/
+    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/200m_part_00000001/v0002/
     id_key: "task_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
@@ -57,7 +57,7 @@ serving:
       agent_id: main
       timeout: 1200
       create_if_missing: True
-      max_workers: 60
+      max_workers: 10
       skill_base_dir: "/root/clawhub"
       verification_api_key: "EMPTY"
       verification_base_url: "http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions"

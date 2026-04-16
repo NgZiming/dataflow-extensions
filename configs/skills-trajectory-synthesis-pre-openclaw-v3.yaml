@@ -1,0 +1,705 @@
+# skills-trajectory-synthesis-pre-openclaw-v3.yaml
+# 两阶段版本（Row 级别场景分配）
+# 阶段一：为每行数据分配场景标签
+# 阶段二：根据场景标签生成任务
+
+metadata:
+  name: "tools-trajectory-synthesis-v3"
+  version: "3.0.0"
+  description: "基于两阶段方法的 Tools 轨迹合成 Pipeline（Row 级别场景分配）"
+
+# ==================== 数据源 ====================
+data_source:
+  type: "S3DataSource"
+  params:
+    endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    s3_paths:
+      - s3://pedia-doc-ai/wuziming/toolcall-extractor-flow/datasets/start-data-00000001.jsonl
+    format_type: "jsonl"
+    cache_dir: /data/wuziming/tmp
+    cache_max_size_gb: 300
+
+# ==================== 存储 ====================
+storage:
+  type: "S3Storage"
+  params:
+    endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/200m_part_00000001/v0003/
+    id_key: "task_id"
+    cache_type: "jsonl"
+    cache_dir: /data/wuziming/tmp
+    cache_max_size_gb: 300
+
+# ==================== Serving ====================
+serving:
+  qwen3_5_122b:
+    type: "APILLMServing_request"
+    params:
+      api_url: "http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions"
+      model_name: "/data/share/models/Qwen3.5-122B-A10B/"
+      max_workers: 175
+      max_completion_tokens: 16384
+      read_timeout: 600
+      temperature: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repetition_penalty: 1.0
+      chat_template_kwargs:
+        enable_thinking: false
+
+# ==================== Operators ====================
+operators:
+  # ==========================================================================
+  # Stage 0: Random Category Assignment - 随机场景分配
+  # ==========================================================================
+
+  # Step 0: 随机场景类别分配
+  op_random_category:
+    type: RandomChoiceOperator
+    params:
+      seed: 42
+      options:
+        - {
+            id: 1,
+            category: "搜索查询",
+            intent_definition: "查找外部信息（网页搜索、新闻、资讯、天气等）",
+            keywords:
+              [
+                "搜索",
+                "查询",
+                "查找",
+                "检索",
+                "google",
+                "百度",
+                "新闻",
+                "资讯",
+                "天气",
+                "热搜",
+              ],
+            task_examples:
+              [
+                "搜索特斯拉股价",
+                "查找梁朝伟的新闻",
+                "查询天气预报",
+                "搜索 Python 教程",
+              ],
+          }
+        - {
+            id: 2,
+            category: "数据分析",
+            intent_definition: "对已有数据进行统计/计算/分析/可视化/表格操作",
+            keywords:
+              [
+                "统计",
+                "计算",
+                "分析",
+                "汇总",
+                "Excel",
+                "表格",
+                "CSV",
+                "透视表",
+                "公式",
+                "图表",
+                "趋势",
+              ],
+            task_examples:
+              [
+                "计算月度支出总和",
+                "分析销售数据趋势",
+                "在 Excel 中做透视表",
+                "生成数据图表",
+              ],
+          }
+        - {
+            id: 3,
+            category: "文件文档",
+            intent_definition: "文件操作 + 文档创作（读取/创建/修改各类文件）",
+            keywords:
+              [
+                "读取",
+                "写入",
+                "创建",
+                "修改",
+                "保存",
+                "PDF",
+                "DOCX",
+                "PPTX",
+                "Word",
+                "文件内容",
+              ],
+            task_examples:
+              [
+                "读取 report.pdf 内容",
+                "生成月度报告 PDF",
+                "创建新文件",
+                "写一篇文章",
+              ],
+          }
+        - {
+            id: 4,
+            category: "代码技术",
+            intent_definition: "编写/运行/调试代码或解决技术问题",
+            keywords:
+              [
+                "Python",
+                "脚本",
+                "代码",
+                "运行",
+                "执行",
+                "debug",
+                "编译",
+                "故障排查",
+                "报错",
+              ],
+            task_examples:
+              ["运行 Python 脚本", "调试代码错误", "手机连不上 Wi-Fi 怎么办"],
+          }
+        - {
+            id: 5,
+            category: "商务办公",
+            intent_definition: "日程/邮件/会议/职业相关事务",
+            keywords:
+              [
+                "日程",
+                "日历",
+                "会议",
+                "提醒",
+                "邮件",
+                "简历",
+                "面试",
+                "薪资",
+                "求职",
+              ],
+            task_examples:
+              ["安排下周一的会议", "发送邮件", "修改简历", "查询薪资"],
+          }
+        - {
+            id: 6,
+            category: "生活服务",
+            intent_definition: "购物/日常/家庭/家居相关事务",
+            keywords:
+              [
+                "购物",
+                "商品",
+                "价格",
+                "菜谱",
+                "做饭",
+                "育儿",
+                "宠物",
+                "装修",
+                "家具",
+              ],
+            task_examples:
+              ["比较手机价格", "推荐晚餐食谱", "制定育儿计划", "设计收纳"],
+          }
+        - {
+            id: 7,
+            category: "投资理财",
+            intent_definition: "股票/基金/财务/预算相关查询与分析",
+            keywords:
+              [
+                "股票",
+                "基金",
+                "投资",
+                "理财",
+                "股价",
+                "K 线",
+                "预算",
+                "账单",
+                "信用卡",
+              ],
+            task_examples: ["查询特斯拉股价", "分析基金收益", "整理月度账单"],
+          }
+        - {
+            id: 8,
+            category: "健康医药",
+            intent_definition: "健身/健康/药品/医疗相关事务",
+            keywords:
+              [
+                "健身",
+                "运动",
+                "健康",
+                "药品",
+                "饮食",
+                "体检",
+                "医疗",
+                "减肥",
+                "瑜伽",
+                "卡路里",
+              ],
+            task_examples:
+              [
+                "制定健身计划",
+                "查询感冒药信息",
+                "计算每日卡路里",
+                "推荐体检项目",
+              ],
+          }
+        - {
+            id: 9,
+            category: "学习研究",
+            intent_definition: "学习/考试/论文/文献/研究相关事务",
+            keywords:
+              [
+                "课程",
+                "考试",
+                "作业",
+                "教材",
+                "知识点",
+                "教程",
+                "复习",
+                "论文",
+                "文献",
+                "研究",
+                "学术",
+              ],
+            task_examples:
+              [
+                "整理 Python 笔记",
+                "准备期末考试",
+                "搜索学术论文",
+                "设计实验方案",
+              ],
+          }
+        - {
+            id: 10,
+            category: "娱乐旅行",
+            intent_definition: "娱乐/旅行/社交相关事务",
+            keywords:
+              [
+                "电影",
+                "游戏",
+                "音乐",
+                "书籍",
+                "旅行",
+                "行程",
+                "酒店",
+                "机票",
+                "朋友",
+                "礼物",
+              ],
+            task_examples:
+              ["推荐科幻电影", "规划日本旅行", "预订酒店", "推荐生日礼物"],
+          }
+    keys:
+      input:
+        input_id_key: "task_id"
+      output:
+        output_key: "scene_label"
+
+  # Step 1: 抽取场景标签字段到顶层
+  op_scene_label_extract:
+    type: NestExtractOperator
+    params:
+      remove_all_keys: false
+    keys:
+      input:
+        input_assigned_category_key: "scene_label.category"
+        input_scene_keywords_key: "scene_label.keywords"
+        input_task_examples_key: "scene_label.task_examples"
+      output:
+        output_assigned_category_key: "assigned_category"
+        output_scene_keywords_key: "scene_keywords"
+        output_task_examples_key: "task_examples"
+
+  # ==========================================================================
+  # Stage 1: 为每行数据分配场景标签
+  # ==========================================================================
+
+  # Step 2: 按场景标签生成任务
+  op_task_synthesis_by_label:
+    type: FormatStrPromptedGenerator
+    serving: qwen3_5_122b
+    params:
+      prompt_template:
+        type: FormatStrPrompt
+        params:
+          f_str_template: |
+            ## 任务目标
+
+            基于提供的场景信息和可用 skills，生成一个**真实、可验证的技能使用问题**。
+
+            ---
+
+            ## 场景信息
+
+            **场景类别**: {input_assigned_category_key}
+            **联想词组**: {input_scene_keywords_key}
+            **典型任务示例**: {input_task_examples_key}
+
+            ---
+
+            ## 核心要求
+
+            ### 1. 场景一致性（必须遵守）
+            - 任务必须与 `场景类别` 场景完全一致
+            - 充分利用 `联想词组` 和 `典型任务示例` 进行创作
+            - **不要拘束**：可以自己进行联想扩充，不必局限于示例
+            - 不要选择其他场景的任务
+
+            ### 2. 技能选择
+            - **数量**: 随机选择 **0-3 个** skills
+            - **倾向**: 尽量不要为 0，优先选择 `推荐技能` 中的技能
+            - **单技能任务**: 专注于该技能的核心能力，问题清晰具体
+            - **多技能任务**: 
+              - 技能之间需有明显协作关系，形成逻辑工作流
+              - 创建足够复杂的问题，以证明需要使用多个技能
+            ### 6. 技能选择（补充）
+            - **多技能任务**: 确保问题不能合理地用单一技能回答
+            - **技能顺序**: target_skills 按调用顺序排列
+            - 问题中不要包含技能名称
+
+            ### 3. 问题真实性
+            - 像真实用户会提出的问题
+            - 包含必要的上下文和约束条件
+            - 多技能任务需体现技能之间的依赖关系
+
+            ### 4. 名词明确性（重要）
+            - ❌ **禁止模糊指代**: "某科技股"、"我的 CP"、"那个文件"、"最近的新闻"
+            - ✅ **必须具体**: 股票代码/名称、具体人名、具体文件名、具体时间点
+            - 时间表述："2024 年"、"上周"、"昨天"、"2024 年 3 月"
+            - **禁止生成虚假 URL**（只使用真实的主域名，如 `https://www.baidu.com`，不要添加具体子路径）
+              - 有具体的需求，鼓励 agent 从特定的主页中搜索需要的内容。如： 在github中搜索能用于前端开发的 repository。
+
+            **正负例对比**:
+            - ❌ "帮我查一下某科技股最近的股价" → ✅ "帮我查一下特斯拉（TSLA）2024 年 3 月的股价走势"
+            - ❌ "把那个文件整理一下" → ✅ "读取 /workspace/assets/report_2024Q1.xlsx 并汇总销售数据"
+            - ❌ "分析这份销售数据" → ✅ "分析 /workspace/assets/sales_data_2024.csv 中的季度销售趋势"
+
+            ### 5. 文件规范（重要）
+            - **可选**: 任务可以不涉及文件
+            - **数量**: 最多 5 个文件
+            - **支持格式**: csv, xlsx, xls, pdf, docx, pptx, json, xml, txt, md, py, js, ts, log
+            - **不支持**: 图片 (jpg/png/gif)、压缩包 (zip/tar)、二进制文件、视频/音频
+            - **⚠️ 禁止涉及图片文件夹**: 不要生成涉及 `*-images`、`images/`、`photos/`、`pictures/` 等图片文件夹的任务
+            - **文件名要有意义**: 使用描述性的文件名，如 `sales_report_2024.xlsx` 而不是 `file1.xlsx`
+            - **路径规范**: 所有文件路径必须使用 `/workspace/assets/` 前缀
+            - **区分类型**:
+              - `files_to_create`: agent 需要创建/生成的文件
+              - `files_to_read`: 问题中提到的参考文件
+            - **如果没有文件，返回空列表 []**
+
+            ---
+
+            ## 禁止事项（严格遵守）
+
+            ### ⛔ 禁止修改配置文件
+            - 不能要求修改 `openclaw.json`、`config.json`、`settings.json` 等配置文件
+            - 不能修改系统配置、环境变量、权限设置
+            - 不能修改 `AGENTS.md`、`SOUL.md`、`USER.md`、`MEMORY.md` 等 Agent 核心文件
+            - 不能修改技能定义、技能配置、插件配置
+            - ✅ **允许**: 读取配置文件内容用于参考
+
+            ### ⛔ 禁止使用特定类型技能
+            - MCP Server 注入类技能
+            - 插件管理类技能
+            - 技能注册类技能
+            - 工具注入类技能
+            - 启动/初始化类技能
+            - **关键词过滤**: 技能名包含 `register`、`add`、`inject`、`install`、`enable`、`configure`、`setup`、`init` 的都要避免
+
+            ---
+
+            ## 可用 Skills 列表
+
+            {input_all_skills_key}
+
+            ---
+
+            **正负例对比（配置修改）**:
+            - ❌ "帮我修改 openclaw.json 添加一个新的 API 配置" → ✅ "读取 /workspace/assets/config.json 并告诉我当前的 API 配置"
+            - ❌ "在 AGENTS.md 中添加一个新的技能引用" → ✅ "帮我分析 AGENTS.md 中定义的技能列表"
+            - ❌ "使用 mcp_server_add 技能添加一个新的 MCP server" → ✅ "使用 file_read 技能读取一个文本文件"
+
+            **正负例对比（名词明确性）**:
+            - ❌ "帮我查一下某科技股最近的股价" → ✅ "帮我查一下特斯拉（TSLA）2024 年 3 月的股价走势"
+            - ❌ "我想看看我的 CP 最近有什么新闻" → ✅ "搜索关于演员梁朝伟和刘嘉玲 2024 年的娱乐新闻"
+            - ❌ "把那个文件整理一下" → ✅ "读取 /workspace/assets/report_2024Q1.xlsx 并汇总销售数据"
+
+            ## 输出格式
+
+            请以以下 JSON 格式回答：
+
+            {{
+              "skill_analysis": "简要分析提供的 skills 及其主要功能（1-2 句话）",
+              "selection_strategy": "说明为什么选择这些特定的 skills（与场景的关联）",
+              "target_skills": ["skill1", "skill2"],
+              "num_skills": 2,
+              "question": "一个清晰、真实的技能使用问题（包含具体名词和时间）",
+              "files_to_create": ["/workspace/assets/output.xlsx"],
+              "files_to_read": ["/workspace/assets/input.csv"]
+            }}
+
+            **字段说明**:
+            - `skill_analysis`: 1-2 句话概括 skills 的主要能力
+            - `selection_strategy`: 解释技能选择与场景的关联
+            - `target_skills`: 0-3 个技能名称数组，**按调用顺序排列**
+            - `num_skills`: target_skills 的长度
+            - `question`: 核心问题，必须具体、真实、可验证
+            - `files_to_create`: agent 需要创建的文件路径列表（可选，没有则返回 []）
+            - `files_to_read`: 问题中提到的参考文件路径列表（可选，没有则返回 [])
+          on_missing: "raise"
+    keys:
+      input:
+        input_all_skills_key: "all_skills"
+        input_assigned_category_key: "assigned_category"
+        input_scene_keywords_key: "scene_keywords"
+        input_task_examples_key: "task_examples"
+      output:
+        output_key: "synthesized_task"
+
+  # Step 2.5: JSON 解析 - 解析任务输出
+  op_task_json_parser:
+    type: JsonParseFilter
+    params:
+      required_fields:
+        [
+          "skill_analysis",
+          "selection_strategy",
+          "target_skills",
+          "num_skills",
+          "question",
+          "files_to_create",
+          "files_to_read",
+        ]
+      field_types:
+        skill_analysis: str
+        selection_strategy: str
+        target_skills: list
+        num_skills: int
+        question: str
+        files_to_create: list
+        files_to_read: list
+    keys:
+      input:
+        input_key: "synthesized_task"
+      output:
+        output_key: "synthesized_task"
+
+  # Step 2.6: 移除 all_skills（节省 token）
+  op_remove_all_skills:
+    type: NestExtractOperator
+    params:
+      remove_all_keys: true
+    keys:
+      input:
+        input_id_key: "task_id"
+        input_task_key: "synthesized_task"
+        input_question_key: "synthesized_task.question"
+        input_skills_key: "synthesized_task.target_skills"
+        input_assets_key: "synthesized_task.files_to_read"
+        input_category_key: "scene_label"
+      output:
+        output_id_key: "task_id"
+        output_task_key: "task"
+        output_question_key: "question"
+        output_skills_key: "target_skills"
+        output_assets_key: "assets"
+        output_category_key: "category"
+
+  # Step 4: 资产文件内容合成
+  op_assets_generator:
+    type: FileContextGenerator
+    serving: qwen3_5_122b
+    params: {}
+    keys:
+      input:
+        input_files_key: "assets"
+        input_question_key: "question"
+      output:
+        output_key: "file_contents"
+
+  # Step 5: 任务质量过滤
+  op_task_quality_filter:
+    type: FormatStrPromptedGenerator
+    serving: qwen3_5_122b
+    params:
+      prompt_template:
+        type: FormatStrPrompt
+        params:
+          f_str_template: |
+            ## 任务
+            对技能使用问题进行**问题质量评估**，涵盖六个关键维度，确保其符合真实技能使用场景的高标准。
+
+            ## 目标
+            分析提供的技能使用问题，并从六个主要维度评估其质量：
+            1. **技能选择难度** - 在给定所有可用技能的情况下，确定使用哪些技能的困难程度
+            2. **技能选择唯一性** - 所选技能对于此特定任务的唯一性和必要性
+            3. **问题质量** - 整体清晰度、具体性和有效性
+            4. **场景真实性** - 场景的真实可信程度
+            5. **可验证性** - 验证最终模型答案正确性的难易程度
+            6. **稳定性** - 在不同时间和地理位置请求时答案的稳定性
+
+            ## 评估标准
+
+            ### 1. 技能选择难度
+            **评估内容**：用户确定解决此问题所需的具体技能的困难程度。
+
+            **评分指南**：
+            - **very easy**：问题明确提到技能名称或使技能选择显而易见
+            - **easy**：技能选择 straightforward，有明确指示
+            - **medium**：需要一些推理，但技能需求相当明显
+            - **hard**：需要仔细分析以确定适当的技能
+            - **very hard**：需要专业知识和深入推理才能识别正确的技能
+
+            ### 2. 技能选择唯一性
+            **评估内容**：所选技能对于完成此特定任务的唯一性和必要性，以及任务是否只能按指定顺序使用这些技能完成。
+
+            **评分指南**：
+            - **not unique**：许多替代技能组合可以同样好地完成相同任务
+            - **somewhat unique**：存在一些替代方法，但所选技能具有优势
+            - **moderately unique**：所选技能适合，替代方法有限
+            - **quite unique**：所选技能与任务要求特别匹配
+            - **highly unique**：任务只能按此序列使用这些特定工具有效完成
+
+            ### 3. 问题质量
+            **评估内容**：问题作为真实用户查询的整体质量、清晰度和有效性。
+
+            **评分指南**：
+            - **very poor**：不清楚、模糊或构建不良的问题
+            - **poor**：有一些清晰度问题，缺少重要上下文
+            - **average**：清晰易懂，但可以更具体或更有吸引力
+            - **good**：构建良好、清晰、具体且真实
+            - **excellent**：异常清晰、详细、有吸引力且专业编写
+
+            ### 4. 场景真实性
+            **评估内容**：所描述场景的真实、可信和真实程度。
+
+            **评分指南**：
+            - **unrealistic**：人工、刻意或不可能的场景
+            - **somewhat unrealistic**：有一些真实元素但感觉勉强或不太可能
+            - **moderately realistic**：可信场景，有轻微真实性问题
+            - **realistic**：代表真实用例的真实场景
+            - **highly realistic**：完全自然、真实的场景，与真实用户需求无异
+
+            ### 5. 可验证性
+            **评估内容**：验证最终模型答案正确性的难易程度。
+
+            **评分指南**：
+            - **hard to verify**：完全自由形式的答案，需要大量人工判断
+            - **somewhat hard**：主要是主观答案，有一些可验证元素
+            - **moderately verifiable**：可以通过 LLM 比较验证的短句
+            - **mostly verifiable**：具有清晰客观组件和一些主观元素的答案
+            - **easy to verify**：可以通过简单规则、精确匹配或清晰成功标准验证的答案
+
+            ### 6. 稳定性（1-5 分制）
+            **评估内容**：在不同环境条件和系统上下文中提出问题时，答案的稳定性和一致性。考虑时间依赖性、地理变化、操作系统差异、网络环境和软件版本变化等因素。
+
+            **评分指南**：
+            - **highly unstable**：答案在不同条件下显著变化（实时数据、位置特定、系统依赖）
+            - **somewhat unstable**：答案可能因环境或系统因素而适度变化
+            - **moderately stable**：答案基本一致，因上下文有轻微变化
+            - **mostly stable**：答案在不同条件下保持基本一致
+            - **highly stable**：答案完全独立于环境和系统因素
+
+            ## 问题分析
+
+            ### 任务 JSON
+            ```
+            {input_task_json_key}
+            ```
+
+            ## 输出
+            请以以下 JSON 格式提供回答：
+
+            {{
+              "skill_selection_difficulty": {{
+                "reasoning": "包括模糊程度、所需领域知识以及给定所有可用技能的替代解决方案的详细解释",
+                "rating": "very easy|easy|medium|hard|very hard"
+              }},
+              "skill_selection_uniqueness": {{
+                "reasoning": "关于技能必要性、顺序依赖性以及给定所有可用技能的替代工具有效性的详细解释",
+                "rating": "not unique|somewhat unique|moderately unique|quite unique|highly unique"
+              }},
+              "question_quality": {{
+                "reasoning": "涵盖语言质量、信息架构和可操作性的详细解释",
+                "rating": "very poor|poor|average|good|excellent"
+              }},
+              "scenario_realism": {{
+                "reasoning": "关于行业真实性、工作流准确性和利益相关者行为的详细解释",
+                "rating": "unrealistic|somewhat unrealistic|moderately realistic|realistic|highly realistic"
+              }},
+              "verifiable": {{
+                "reasoning": "关于答案格式、客观标准和地面真实可用性的详细解释",
+                "rating": "hard to verify|somewhat hard|moderately verifiable|mostly verifiable|easy to verify"
+              }},
+              "stability": {{
+                "reasoning": "关于时间/地理/系统依赖性和环境因素的详细解释",
+                "rating": "highly unstable|somewhat unstable|moderately stable|mostly stable|highly stable"
+              }}
+            }}
+          on_missing: "raise"
+    keys:
+      input:
+        input_task_json_key: "task"
+      output:
+        output_key: "task_quality"
+
+  op_annotation_json_parser:
+    type: JsonParseFilter
+    params:
+      required_fields:
+        [
+          "skill_selection_difficulty",
+          "skill_selection_uniqueness",
+          "question_quality",
+          "scenario_realism",
+          "verifiable",
+          "stability",
+        ]
+      field_types:
+        skill_selection_difficulty: dict
+        skill_selection_uniqueness: dict
+        question_quality: dict
+        scenario_realism: dict
+        verifiable: dict
+        stability: dict
+    keys:
+      input:
+        input_key: "task_quality"
+      output:
+        output_key: "task_quality"
+
+  merge_output:
+    type: NestExtractOperator
+    params:
+      remove_all_keys: true
+    keys:
+      input:
+        input_id_key: "task_id"
+        input_task_key: "task"
+        input_category_key: "category"
+        input_file_contents_key: "file_contents"
+        input_task_anno_key: "task_quality"
+      output:
+        output_id_key: "task_id"
+        output_task_key: "task"
+        output_category_key: "category"
+        output_file_contents_key: "file_contents"
+        output_task_anno_key: "task_quality"
+
+# ==================== Pipeline ====================
+# Row 级别两阶段流程：
+# Stage 1: 为每行分配场景标签
+# Stage 2: 根据场景标签生成任务
+pipeline:
+  type: "PartitionPipelineParallelRun"
+  steps:
+    - "op_random_category"
+    - "op_scene_label_extract"
+    - "op_task_synthesis_by_label"
+    - "op_task_json_parser"
+    - "op_remove_all_skills"
+    - "op_assets_generator"
+    - "op_task_quality_filter"
+    - "op_annotation_json_parser"
+    - "merge_output"
+  execution:
+    partitions: 100
+    max_parallelism: 20
