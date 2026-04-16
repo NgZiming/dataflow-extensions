@@ -24,7 +24,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/200m_part_00000001/v0009/
+    output_s3_path: s3://pedia-doc-ai/wuziming/tools-trajectory-synthesis/200m_part_00000001/v0011/
     id_key: "task_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
@@ -131,7 +131,12 @@ operators:
             ### 1. 场景一致性（必须遵守）
             - 任务必须与 `场景类别` 场景完全一致
             - 充分利用 `联想词组` 和 `典型任务示例` 进行创作
-            - 充分利用 `相关实体名称` 中选择相关的实体名称组合任务
+            - 充分利用 `相关实体名称` 中选择相关的实体名称组合任务，从中随机进行选择，减少谈及
+              - 特斯拉
+              - 贵州/茅台
+              - 北京
+              - 上海
+              - 宁德时代
             - **不要拘束**：可以自己进行联想扩充，不必局限于示例
             - 不要选择其他场景的任务
 
@@ -512,4 +517,4 @@ pipeline:
     - "merge_output"
   execution:
     partitions: 100
-    max_parallelism: 10
+    max_parallelism: 1
