@@ -1,0 +1,506 @@
+# seed-trajectory-synthesis-v1.yaml
+# 基于种子数据（seed）合成轨迹任务
+# 输入格式：part_00000005.jsonl 的输出格式
+
+metadata:
+  name: "seed-trajectory-synthesis-v1"
+  version: "1.0.0"
+  description: "从 5W1H 种子数据合成轨迹任务的 Pipeline"
+
+# ==================== 数据源 ====================
+data_source:
+  type: "FileDataSource"
+  params:
+    paths: [ "/data/wuziming/datasets/5w1h_part_00000001_balanced.jsonl" ]
+    format_type: "jsonl"
+
+# ==================== 存储 ====================
+storage:
+  type: "S3Storage"
+  params:
+    endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    output_s3_path: "s3://pedia-doc-ai/wuziming/seed-trajectory-synthesis/en-cc-mai\
+      n-2024-30/part_00000001/v0001/"
+    id_key: "warc_record_id"
+    cache_type: "jsonl"
+    cache_dir: /data/wuziming/tmp
+    cache_max_size_gb: 100
+
+# ==================== Serving ====================
+serving:
+  qwen3_5_122b:
+    type: "APILLMServing_request"
+    params:
+      api_url: "http://10.105.169.29:8000/v1/chat/completions"
+      model_name: "/data/share/models/Qwen3.5-122B-A10B/"
+      max_workers: 150
+      max_completion_tokens: 8192
+      read_timeout: 300
+      temperature: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repetition_penalty: 1.0
+      chat_template_kwargs:
+        enable_thinking: false
+
+# ==================== Operators ====================
+operators:
+  # ==========================================================================
+  # Stage 0: 种子数据字段准备
+  # ==========================================================================
+
+  op_seed_field_prepare:
+    type: "NestExtractOperator"
+    params:
+      remove_all_keys: false
+    keys:
+      input:
+        input_category_key: "category.task_category"
+        input_category_name_key: "category.task_category_name"
+        input_entities_key: "metadata.extracted_entities"
+        input_key_concepts_key: "metadata.key_concepts"
+      output:
+        output_category_key: "category"
+        output_category_name_key: "category_name"
+        output_entities_key: "entities"
+        output_key_concepts_key: "key_concepts"
+
+  # ==========================================================================
+  # Stage 1: 随机技能选择
+  # ==========================================================================
+
+  op_random_skills:
+    type: "RandomJsonlChoiceOperator"
+    params:
+      jsonl_file_path: "/data/wuziming/models/synthesis_config/free_skills.jsonl"
+      num_choices: 200
+      seed: 42
+    keys:
+      input:
+        input_hash_key: "warc_record_id"
+      output:
+        output_key: "all_skills"
+
+  # ==========================================================================
+  # Stage 2: 任务合成
+  # ==========================================================================
+
+  op_task_synthesis:
+    type: "FormatStrPromptedGenerator"
+    serving: "qwen3_5_122b"
+    params:
+      system_prompt: "你是一个顶级的任务轨迹合成专家。你的目标是将零散的【种子数据】转化为一个高质量、真实且自包含的【智能体任务问题】。"
+      prompt_template:
+        type: "FormatStrPrompt"
+        params:
+          f_str_template: |
+            # 1. 输入上下文
+
+            ## 种子素材库
+            - **种子 ID**: {input_id_key}
+            - **原始文本**: 
+            ```
+            {input_text_key}
+            ```
+            - **5W1H 提取结果**: 
+            ```
+            {input_w1h_key}
+            ```
+            - **任务类别**: {input_category_key} ({input_category_name_key})
+            - **关键实体**: {input_entities_key}
+            - **核心概念**: {input_key_concepts_key}
+
+            ## 可用 Skills 资源池
+            {input_all_skills_key}
+
+            ---
+
+            # 2. 任务构建流水线 (Execution Pipeline)
+
+            在生成最终问题前，请严格按照以下四个阶段进行内部思考：
+
+            ### Phase 1: 素材解析与裁剪 (Material Filtering)
+            - **目标识别**：从 5W1H 和原始文本中识别出一个最核心的任务目标。
+            - **裁剪冗余**：将种子信息视为“素材池”而非“必做清单”。**严禁全量覆盖**。剔除冗余人物、次要事件或无关细节，确保任务聚焦。
+            - **实体筛选**：从关键实体中选择 3-8 个最相关的实体，作为任务的锚点。
+
+            ### Phase 2: 逻辑建模与技能编排 (Logic Modeling)
+            - **技能选择**：随机选择 0-3 个 skills（倾向于 $\ge 1$）。
+            - **构建依赖链**：如果是多技能任务，必须建立实质性的【数据流】或【逻辑流】依赖（例如：$\text{Skill A 的输出} \rightarrow \text{Skill B 的输入}$）。
+            - **设计推理闭环**：任务应引导 Agent 经历 $\text{观察} \rightarrow \text{推理} \rightarrow \text{执行} \rightarrow \text{验证}$ 的完整链路，禁止简单的动作叠加。
+
+            ### Phase 3: 指令合成 (Instruction Synthesis)
+            - **遵循【自包含协议】 (Self-Containment Protocol)**：
+                - **零依赖**：问题必须在没有任何对话历史的情况下能被独立理解。
+                - **禁词表**：严禁使用“根据刚才提到的”、“延续上个话题”、“基于之前的讨论”、“如前所述”等指代词。
+                - **显式声明**：所有必要的背景、文档或前提条件必须在问题中明确指出。
+            - **用户人格模拟**：模仿真实用户的表达方式——具体、有目的、带有合理的约束条件，避免机械的模板感。
+            - **实体融合**：将筛选的实体自然地融入任务描述，禁止像填空一样简单列出。
+
+            ### Phase 4: 冲突自检 (Quality Guardrail)
+            - **矛盾扫描**：检查指令中是否存在互斥要求（如：同时要求“极尽详尽”和“极度简短”）。
+            - **可执行性验证**：确保所选技能足以完成任务且路径在逻辑上是通顺的。
+            - **类别对齐**：最终任务必须与 `{input_category_name_key}` 类别完全一致。
+
+            ---
+
+            # 3. 强制性约束
+
+            ## ⛔ 绝对禁区
+            - **禁止修改核心配置**：严禁要求修改 `openclaw.json`、`config.json`、`AGENTS.md`、`SOUL.md`、`USER.md`、`MEMORY.md` 等。
+            - **禁止特定技能**：避免使用包含 `register`, `add`, `inject`, `install`, `enable`, `configure`, `setup`, `init` 等关键字的底层管理类技能。
+            - **禁止涉及图片/二进制文件**：严禁生成涉及 `*-images`, `images/`, `photos/` 文件夹或图片格式文件的任务。
+
+            ## 📂 文件规范
+            - **路径前缀**：所有文件路径必须使用 `/workspace/assets/`。
+            - **格式要求**：仅支持文本类格式 (csv, xlsx, pdf, docx, pptx, json, xml, txt, md, py, js, ts, log)。
+            - **命名规范**：使用描述性文件名（如 `quarterly_report_2024.xlsx`），禁止 `file1.txt`。
+
+            ---
+
+            # 4. 输出格式
+
+            请以以下 JSON 格式回答：
+
+            {{
+              "skill_analysis": "对所选 skills 功能的简要分析",
+              "selection_strategy": "详细说明技能间的逻辑依赖链（数据流向 $\text{A} \rightarrow \text{B}$）",
+              "target_skills": ["skill1", "skill2"],
+              "num_skills": 2,
+              "question": "一个自包含、真实、逻辑自洽且具体的任务问题",
+              "files_to_create": [],
+              "files_to_read": []
+            }}
+
+            **字段说明**:
+            - `files_to_create`: 任务问题中提到的、需要由 Agent 在执行过程中创建或生成的文件路径列表。
+            - `files_to_read`: 任务问题中提到的、需要提供给 Agent 作为参考读取的现有文件路径列表。
+
+            ---
+
+            # 5. 正负例参考
+
+            - **❌ 错误 (依赖上下文/冗余)**: "基于刚才讨论的 STEM 教育，把刚才提到的所有人物全部汇总成表，延续之前的话题分析一下。"
+            - **✅ 正确 (自包含/聚焦)**: "读取 /workspace/assets/stem_education_2024.pdf，分析其中 Jim Gorman 老师提出的教育创新项目，并总结其提高学生参与度的三个核心策略，结果输出为 Markdown 格式。"
+
+            请开始执行流水线并生成任务。
+          on_missing: "raise"
+    keys:
+      input:
+        input_id_key: "warc_record_id"
+        input_text_key: "text"
+        input_w1h_key: "w1h"
+        input_category_key: "category"
+        input_category_name_key: "category_name"
+        input_entities_key: "entities"
+        input_key_concepts_key: "key_concepts"
+        input_all_skills_key: "all_skills"
+      output:
+        output_key: "synthesized_task"
+
+  # ==========================================================================
+  # Stage 3: JSON 解析和验证
+  # ==========================================================================
+
+  op_task_json_parser:
+    type: "JsonParseFilter"
+    params:
+      required_fields:
+        - "skill_analysis"
+        - "selection_strategy"
+        - "target_skills"
+        - "num_skills"
+        - "question"
+        - "files_to_create"
+        - "files_to_read"
+      field_types:
+        skill_analysis: "str"
+        selection_strategy: "str"
+        target_skills: "list"
+        num_skills: "int"
+        question: "str"
+        files_to_create: "list"
+        files_to_read: "list"
+    keys:
+      input:
+        input_key: "synthesized_task"
+      output:
+        output_key: "synthesized_task"
+
+  # ==========================================================================
+  # Stage 4: 移除 all_skills（节省 token）
+  # ==========================================================================
+
+  op_remove_all_skills:
+    type: "NestExtractOperator"
+    params:
+      remove_all_keys: true
+    keys:
+      input:
+        input_id_key: "warc_record_id"
+        input_task_key: "synthesized_task"
+        input_category_key: "category"
+        input_text_key: "text"
+        input_metadata_key: "metadata"
+      output:
+        output_id_key: "warc_record_id"
+        output_task_key: "synthesized_task"
+        output_category_key: "category"
+        output_text_key: "text"
+        output_metadata_key: "metadata"
+
+  # ==========================================================================
+  # Stage 5: 任务质量过滤
+  # ==========================================================================
+
+  op_task_quality_filter:
+    type: "FormatStrPromptedGenerator"
+    serving: "qwen3_5_122b"
+    params:
+      system_prompt: "你是一个任务质量评估器。"
+      prompt_template:
+        type: "FormatStrPrompt"
+        params:
+          f_str_template: |
+            ## 任务
+            对技能使用问题进行**问题质量评估**，涵盖六个关键维度，确保其符合真实技能使用场景的高标准。
+
+            ## 目标
+            分析提供的技能使用问题，并从六个主要维度评估其质量：
+            1. **技能选择难度** - 在给定所有可用技能的情况下，确定使用哪些技能的困难程度
+            2. **技能选择唯一性** - 所选技能对于此特定任务的唯一性和必要性
+            3. **问题质量** - 整体清晰度、具体性和有效性
+            4. **场景真实性** - 场景的真实可信程度
+            5. **可验证性** - 验证最终模型答案正确性的难易程度
+            6. **稳定性** - 在不同时间和地理位置请求时答案的稳定性
+
+            ## 评估标准
+
+            ### 1. 技能选择难度
+            **评估内容**：用户确定解决此问题所需的具体技能的困难程度。
+
+            **评分指南**：
+            - **very easy**：问题明确提到技能名称或使技能选择显而易见
+            - **easy**：技能选择 straightforward，有明确指示
+            - **medium**：需要一些推理，但技能需求相当明显
+            - **hard**：需要仔细分析以确定适当的技能
+            - **very hard**：需要专业知识和深入推理才能识别正确的技能
+
+            ### 2. 技能选择唯一性
+            **评估内容**：所选技能对于完成此特定任务的唯一性和必要性，以及任务是否只能按指定顺序使用这些技能完成。
+
+            **评分指南**：
+            - **not unique**：许多替代技能组合可以同样好地完成相同任务
+            - **somewhat unique**：存在一些替代方法，但所选技能具有优势
+            - **moderately unique**：所选技能适合，替代方法有限
+            - **quite unique**：所选技能与任务要求特别匹配
+            - **highly unique**：任务只能按此序列使用这些特定工具有效完成
+
+            ### 3. 问题质量
+            **评估内容**：问题作为真实用户查询的整体质量、清晰度和有效性。
+
+            **评分指南**：
+            - **very poor**：不清楚、模糊或构建不良的问题
+            - **poor**：有一些清晰度问题，缺少重要上下文
+            - **average**：清晰易懂，但可以更具体或更有吸引力
+            - **good**：构建良好、清晰、具体且真实
+            - **excellent**：异常清晰、详细、有吸引力且专业编写
+
+            ### 4. 场景真实性
+            **评估内容**：所描述场景的真实、可信和真实程度。
+
+            **评分指南**：
+            - **unrealistic**：人工、刻意或不可能的场景
+            - **somewhat unrealistic**：有一些真实元素但感觉勉强或不太可能
+            - **moderately realistic**：可信场景，有轻微真实性问题
+            - **realistic**：代表真实用例的真实场景
+            - **highly realistic**：完全自然、真实的场景，与真实用户需求无异
+
+            ### 5. 可验证性
+            **评估内容**：验证最终模型答案正确性的难易程度。
+
+            **评分指南**：
+            - **hard to verify**：完全自由形式的答案，需要大量人工判断
+            - **somewhat hard**：主要是主观答案，有一些可验证元素
+            - **moderately verifiable**：可以通过 LLM 比较验证的短句
+            - **mostly verifiable**：具有清晰客观组件和一些主观元素的答案
+            - **easy to verify**：可以通过简单规则、精确匹配或清晰成功标准验证的答案
+
+            ### 6. 稳定性（1-5 分制）
+            **评估内容**：在不同环境条件和系统上下文中提出问题时，答案的稳定性和一致性。考虑时间依赖性、地理变化、操作系统差异、网络环境和软件版本变化等因素。
+
+            **评分指南**：
+            - **highly unstable**：答案在不同条件下显著变化（实时数据、位置特定、系统依赖）
+            - **somewhat unstable**：答案可能因环境或系统因素而适度变化
+            - **moderately stable**：答案基本一致，因上下文有轻微变化
+            - **mostly stable**：答案在不同条件下保持基本一致
+            - **highly stable**：答案完全独立于环境和系统因素
+
+            ## 问题分析
+
+            ### 任务 JSON
+            ```
+            {input_task_json_key}
+            ```
+
+            ## 输出
+            请以以下 JSON 格式提供回答：
+
+            {{
+              "skill_selection_difficulty": {{
+                "reasoning": "包括模糊程度、所需领域知识以及给定所有可用技能的替代解决方案的详细解释",
+                "rating": "very easy|easy|medium|hard|very hard"
+              }},
+              "skill_selection_uniqueness": {{
+                "reasoning": "关于技能必要性、顺序依赖性以及给定所有可用技能的替代工具有效性的详细解释",
+                "rating": "not unique|somewhat unique|moderately unique|quite unique|highly unique"
+              }},
+              "question_quality": {{
+                "reasoning": "涵盖语言质量、信息架构和可行动性的详细解释",
+                "rating": "very poor|poor|average|good|excellent"
+              }},
+              "scenario_realism": {{
+                "reasoning": "关于行业真实性、工作流准确性和利益相关者行为的详细解释",
+                "rating": "unrealistic|somewhat unrealistic|moderately realistic|realistic|highly realistic"
+              }},
+              "verifiable": {{
+                "reasoning": "关于答案格式、客观标准和地面真实可用性的详细解释",
+                "rating": "hard to verify|somewhat hard|moderately verifiable|mostly verifiable|easy to verify"
+              }},
+              "stability": {{
+                "reasoning": "关于时间/地理/系统依赖性和环境因素的详细解释",
+                "rating": "highly unstable|somewhat unstable|moderately stable|mostly stable|highly stable"
+              }}
+            }}
+          on_missing: "raise"
+    keys:
+      input:
+        input_task_json_key: "synthesized_task"
+      output:
+        output_key: "task_quality"
+
+  op_quality_json_parser:
+    type: "JsonParseFilter"
+    params:
+      required_fields:
+        - "skill_selection_difficulty"
+        - "skill_selection_uniqueness"
+        - "question_quality"
+        - "scenario_realism"
+        - "verifiable"
+        - "stability"
+      field_types:
+        skill_selection_difficulty: "dict"
+        skill_selection_uniqueness: "dict"
+        question_quality: "dict"
+        scenario_realism: "dict"
+        verifiable: "dict"
+        stability: "dict"
+    keys:
+      input:
+        input_key: "task_quality"
+      output:
+        output_key: "task_quality"
+
+  # ==========================================================================
+  # Stage 6: 字段提取到顶层
+  # ==========================================================================
+
+  op_extract_task_fields:
+    type: "NestExtractOperator"
+    params:
+      remove_all_keys: true # 关键：清空旧的嵌套结构，只保留 output 中定义的扁平字段
+    keys:
+      input:
+        # 1. 从根层级读取
+        input_id_key: "warc_record_id"
+        input_text_key: "text"
+        input_metadata_key: "metadata"
+
+        # 2. 从 synthesized_task 嵌套层提取 (使用点号路径)
+        input_task_key: "synthesized_task"
+        input_question_key: "synthesized_task.question"
+        input_assets_key: "synthesized_task.files_to_read"
+
+        # 3. 从 category 嵌套层提取 (使用点号路径)
+        input_category_key: "category"
+
+        # 4. 从 task_quality 嵌套层提取
+        input_quality_eval_key: "task_quality"
+
+      output:
+        # 目标：所有字段都直接出现在根层级
+        output_id_key: "warc_record_id"
+        output_text_key: "text"
+        output_metadata_key: "metadata"
+
+        output_task_key: "synthesized_task" # 如果你希望保留整个任务对象作为备份，可以留着
+        output_question_key: "question"
+        output_assets_key: "assets"
+
+        output_category_key: "category"
+
+        output_quality_eval_key: "task_quality"
+
+  # ==========================================================================
+  # Stage 7: 资产文件内容合成
+  # ==========================================================================
+
+  op_assets_generator:
+    type: "FileContextGenerator"
+    serving: "qwen3_5_122b"
+    params: {}
+    keys:
+      input:
+        input_files_key: "assets"
+        input_question_key: "question"
+      output:
+        output_key: "file_contents"
+
+  # ==========================================================================
+  # Stage 8: 最终输出合并
+  # ==========================================================================
+
+  op_merge_final_output:
+    type: "NestExtractOperator"
+    params:
+      remove_all_keys: true
+    keys:
+      input:
+        input_id_key: "warc_record_id"
+        input_text_key: "text"
+        input_metadata_key: "metadata"
+        input_task_key: "synthesized_task"
+        input_file_contents_key: "file_contents"
+        input_category_key: "category"
+        input_quality_eval_key: "task_quality"
+      output:
+        output_id_key: "warc_record_id"
+        output_text_key: "text"
+        output_metadata_key: "metadata"
+        output_task_key: "task"
+        output_file_contents_key: "file_contents"
+        output_category_key: "category"
+        output_quality_eval_key: "task_quality"
+
+# ==================== Pipeline ====================
+pipeline:
+  type: "PartitionPipelineParallelRun"
+  steps:
+    - "op_seed_field_prepare"
+    - "op_random_skills"
+    - "op_task_synthesis"
+    - "op_task_json_parser"
+    - "op_remove_all_skills"
+    - "op_task_quality_filter"
+    - "op_quality_json_parser"
+    - "op_extract_task_fields"
+    - "op_assets_generator"
+    - "op_merge_final_output"
+  execution:
+    partitions: 3
+    max_parallelism: 2

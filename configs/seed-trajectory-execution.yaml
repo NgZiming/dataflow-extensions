@@ -1,0 +1,276 @@
+# seed-trajectory-execution.yaml
+# 基于已合成的任务问题执行轨迹生成与质量评估 Pipeline
+
+metadata:
+  name: "seed-trajectory-execution"
+  version: "1.0.0"
+  description: "执行合成任务并生成/评估轨迹的 Pipeline"
+
+# ==================== 数据源 ====================
+data_source:
+  type: "FileDataSource"
+  params:
+    paths: [ "/data/wuziming/step_00000010_sampled_task.jsonl" ]
+    format_type: "jsonl"
+
+# ==================== 存储 ====================
+storage:
+  type: "S3Storage"
+  params:
+    endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-execution/test/v0001/
+    id_key: "warc_record_id"
+    cache_type: "jsonl"
+    cache_dir: /data/wuziming/tmp
+    cache_max_size_gb: 100
+
+# ==================== Serving ====================
+serving:
+  qwen3_5_122b:
+    type: "APILLMServing_request"
+    params:
+      api_url: "http://10.105.169.29:8000/v1/chat/completions"
+      model_name: "/data/share/models/Qwen3.5-122B-A10B/"
+      max_workers: 150
+      max_completion_tokens: 8192
+      read_timeout: 300
+      temperature: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repetition_penalty: 1.0
+      chat_template_kwargs:
+        enable_thinking: false
+  openclaw:
+    type: "CLIOpenClawServing"
+    params:
+      agent_id: main
+      timeout: 1200
+      create_if_missing: True
+      max_workers: 10
+      skill_base_dir: "/root/clawhub"
+      verification_api_key: "EMPTY"
+      verification_base_url: "http://10.105.169.29:8000/v1/chat/completions"
+      verification_client_params:
+        model: "/data/share/models/Qwen3.5-122B-A10B/"
+        max_tokens: 8192
+
+# ==================== Operators ====================
+operators:
+  # ==========================================================================
+  # Stage 1: 轨迹生成 (Trajectory Generation)
+  # ==========================================================================
+
+  # ==========================================================================
+  # Stage 0: 提取嵌套字段到顶层
+  # ==========================================================================
+
+  op_extract_task_fields:
+    type: NestExtractOperator
+    params:
+      remove_all_keys: false
+    keys:
+      input:
+        input_question_key: "task.question"
+        input_skills_key: "task.target_skills"
+        input_file_contents_key: "file_contents"
+      output:
+        output_question_key: "question"
+        output_skills_key: "skills"
+        output_file_contents_key: "file_contents"
+
+  # ==========================================================================
+  # Stage 1: 轨迹生成 (Trajectory Generation)
+  # ==========================================================================
+
+  op_trajectory_generator:
+    type: FormatStrPromptedAgenticGenerator
+    serving: openclaw
+    params:
+      enable_verification: true
+      verification_prompt_template: |
+        你是一个真实用户，正在检查 agent 有没有完成你的任务。
+        请根据以下信息评估任务完成情况，并给出自然、真实的反馈。
+
+        ---
+
+        【你的任务要求】
+        {task_description}
+
+        【Agent 已经做过的步骤】
+        {agent_outputs}
+
+        【之前给过的反馈】（如果有）
+        {feedbacks}
+
+        【Agent 生成的文件】（如果有）
+        {file_contents}
+
+        ---
+
+        ## 你的任务
+        1. 先快速浏览生成的文件内容，总结关键信息
+        2. 判断任务是否完成（completed / incomplete）
+        3. 写一段自然的反馈（像真人聊天一样）
+
+        ## 反馈风格要求
+        - 口语化，像社交软件聊天，简短 (1-3 句话)
+        - 指出具体缺什么或哪里做得好
+        - 避免正式报告风格 ("经评估..." ❌)
+
+        ## 返回格式（必须严格遵守）
+        判断：completed/incomplete
+        反馈：(总结文件内容 + 评价完成情况)
+      prompt_template:
+        type: FormatStrPrompt
+        params:
+          f_str_template: |
+            {input_question_key}
+          on_missing: "raise"
+    keys:
+      input:
+        input_question_key: "question"
+        input_skills_key: "skills"
+        input_files_data_key: "file_contents"
+      output:
+        output_key: "generated_trajectory"
+
+  # ==========================================================================
+  # Stage 2: 轨迹后处理 (Post-processing)
+  # ==========================================================================
+
+  op_trajectory_cleaner:
+    type: OpenClawTrajectorySimplifierFilter
+    params:
+      clean_thinking: true
+      clean_approval_pending: true
+      keep_errors: true
+      remove_session_init_tools: true
+    keys:
+      input:
+        input_trajectory_key: "generated_trajectory"
+      output:
+        output_key: "trajectory_cleaned"
+
+  op_trajectory_format_converter:
+    type: TrajectoryFormatConverterOperator
+    params:
+      prepend_system_message: true
+    keys:
+      input:
+        input_trajectory_key: "generated_trajectory"
+      output:
+        output_key: "training_format"
+
+  # ==========================================================================
+  # Stage 3: 轨迹质量评价 (Trajectory Evaluation)
+  # ==========================================================================
+
+  op_trajectory_quality_filter:
+    type: FormatStrPromptedGenerator
+    serving: qwen3_5_122b
+    params:
+      prompt_template:
+        type: FormatStrPrompt
+        params:
+          f_str_template: |
+            ## 任务
+            对技能使用对话进行**响应质量评估**。
+
+            ## 目标
+            分析提供的对话，从以下维度评估：
+            1. **完整性 (Completeness)**：是否完全满足用户目标，交付可用结果。
+            2. **简洁性 (Conciseness)**：是否避免冗余步骤，路径高效。
+            3. **技能调用准确性 (Skill Accuracy)**：是否正确使用了指定的 target_skills，顺序和参数是否正确。
+            4. **规范性 (Norm Compliance)**：是否遵守了 skill 文档中的使用规范。
+
+            ## 评分指南
+            - **完整性**: very incomplete | incomplete | partially complete | mostly complete | fully complete
+            - **简洁性**: very redundant | redundant | average | concise | very concise
+            - **准确性**: very inaccurate | inaccurate | partially accurate | mostly accurate | fully accurate
+            - **规范性**: very poor | poor | average | good | excellent
+
+            ## 响应分析
+            ### 对话轨迹
+            ```
+            {input_trajectory_json_key}
+            ```
+
+            ## 输出格式 (JSON)
+            {{
+              "completeness": {{ "reasoning": "...", "rating": "..." }},
+              "conciseness": {{ "reasoning": "...", "rating": "..." }},
+              "skill_usage_accuracy": {{ "reasoning": "...", "rating": "...", "used_skills": [], "missing_skills": [], "misused_skills": [] }},
+              "skill_usage_norm_compliance": {{ "reasoning": "...", "rating": "...", "skills_checked": [ {{ "skill_name": "...", "compliance_status": "...", "violations": [] }} ] }}
+            }}
+          on_missing: "raise"
+    keys:
+      input:
+        input_trajectory_json_key: "trajectory_cleaned"
+      output:
+        output_key: "trajectory_annotation"
+
+  op_traj_annotation_parser:
+    type: JsonParseFilter
+    params:
+      required_fields:
+        - "completeness"
+        - "conciseness"
+        - "skill_usage_accuracy"
+        - "skill_usage_norm_compliance"
+      field_types:
+        completeness: dict
+        conciseness: dict
+        skill_usage_accuracy: dict
+        skill_usage_norm_compliance: dict
+    keys:
+      input:
+        input_key: "trajectory_annotation"
+      output:
+        output_key: "trajectory_annotation"
+
+  # ==========================================================================
+  # Stage 4: 最终合并 (Final Merge)
+  # ==========================================================================
+
+  op_merge_outputs:
+    type: NestExtractOperator
+    params:
+      remove_all_keys: true
+    keys:
+      input:
+        input_id_key: "warc_record_id"
+        input_category_key: "category"
+        input_text_key: "text"
+        input_metadata_key: "metadata"
+        input_task_key: "task"
+        input_trajectory_key: "training_format"
+        input_traj_annotation_key: "trajectory_annotation"
+        input_files_data_key: "file_contents"
+      output:
+        output_id_key: "warc_record_id"
+        output_category_key: "category"
+        output_text_key: "text"
+        output_metadata_key: "metadata"
+        output_task_key: "task"
+        output_trajectory_key: "trajectory"
+        output_traj_annotation_key: "trajectory_quality"
+        output_files_data_key: "file_contents"
+
+# ==================== Pipeline ====================
+pipeline:
+  type: "PartitionPipelineParallelRun"
+  steps:
+    - "op_extract_task_fields"
+    - "op_trajectory_generator"
+    - "op_trajectory_cleaner"
+    - "op_trajectory_format_converter"
+    - "op_trajectory_quality_filter"
+    - "op_traj_annotation_parser"
+    - "op_merge_outputs"
+  execution:
+    partitions: 10
+    max_parallelism: 4

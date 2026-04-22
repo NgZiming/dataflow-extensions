@@ -133,26 +133,38 @@ class TrajectoryFormatConverterOperator(OperatorABC):
 
         # 处理 toolResult 特殊格式
         if role == "toolResult":
-            tool_name = msg.get("toolName", "unknown_tool")
-            tool_call_id = msg.get("toolCallId", "no_id")
-            content = msg.get("content", "")
+            # 优先从 tool_results 列表中提取 (匹配 CLIOpenClawServing 的结构)
+            tool_results_list = msg.get("tool_results", [])
+            if isinstance(tool_results_list, list) and len(tool_results_list) > 0:
+                tr = tool_results_list[0]
+                tool_name = tr.get("toolName", tr.get("name", "unknown_tool"))
+                tool_call_id = tr.get("toolCallId", tr.get("tool_call_id", tr.get("id", "no_id")))
+                # 此时 content 应该是 tr 内部的 content
+                raw_content = tr.get("content", msg.get("content", ""))
+            else:
+                # fallback 到根目录提取
+                tool_name = msg.get("toolName", msg.get("name", "unknown_tool"))
+                tool_call_id = msg.get("toolCallId", msg.get("tool_call_id", msg.get("id", "no_id")))
+                raw_content = msg.get("content", "")
 
-            if isinstance(content, list):
+            if isinstance(raw_content, list):
                 text_parts = []
-                for item in content:
+                for item in raw_content:
                     if isinstance(item, dict) and item.get("type") == "text":
                         text_parts.append(item.get("text", ""))
                     elif isinstance(item, str):
                         text_parts.append(item)
                 content = " ".join(text_parts).strip()
-            elif isinstance(content, (dict, list)):
-                content = json.dumps(content, ensure_ascii=False)
+            elif isinstance(raw_content, (dict, list)):
+                content = json.dumps(raw_content, ensure_ascii=False)
+            else:
+                content = str(raw_content)
 
             result = {
                 "role": "tool",
                 "name": tool_name,
                 "tool_call_id": tool_call_id,
-                "content": str(content),
+                "content": content,
             }
             # 保留 session_id 字段
             if "session_id" in msg:
