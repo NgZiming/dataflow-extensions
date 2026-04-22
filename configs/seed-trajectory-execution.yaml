@@ -20,7 +20,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-execution/test/v0001/
+    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-execution/test/v0002/
     id_key: "warc_record_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
@@ -47,6 +47,7 @@ serving:
   openclaw:
     type: "CLIOpenClawServing"
     params:
+      model: vllm//data/share/models/Qwen3.6-35B-A3B/
       agent_id: main
       timeout: 1200
       create_if_missing: True
@@ -92,8 +93,8 @@ operators:
     params:
       enable_verification: true
       verification_prompt_template: |
-        你是一个真实用户，正在检查 agent 有没有完成你的任务。
-        请根据以下信息评估任务完成情况，并给出自然、真实的反馈。
+        你是一个真实用户,正在检查 agent 有没有完成你的任务。
+        请根据以下信息评估任务完成情况,并给出自然、真实的反馈。
 
         ---
 
@@ -103,27 +104,64 @@ operators:
         【Agent 已经做过的步骤】
         {agent_outputs}
 
-        【之前给过的反馈】（如果有）
+        【之前给过的反馈】(如果有)
         {feedbacks}
 
-        【Agent 生成的文件】（如果有）
+        【Agent 生成的文件】(如果有)
         {file_contents}
 
         ---
 
-        ## 你的任务
-        1. 先快速浏览生成的文件内容，总结关键信息
-        2. 判断任务是否完成（completed / incomplete）
-        3. 写一段自然的反馈（像真人聊天一样）
+        ## ⚠️ 重要注意事项 (关于文件内容)
+        由于上下文长度限制,【Agent 生成的文件】部分可能已被截断。
+        - 如果文件内容以 `...(内容被截断)` 结尾,请将其视为正常的系统截断,而非 Agent 的未完成。
+        - **判定准则**:只要文件的开头结构正确,且在截断标签之前的内容逻辑连贯、符合任务要求,就应判定为 completed。
+        - 只有当内容在截断之前就出现了明显的错误、格式崩溃或完全不相关的内容时,才判定为 incomplete。
+
+        ## 验证节奏与标准 (关键)
+        考虑到任务的最大尝试轮数为 5 轮，请根据当前的交互进度动态调整你的挑剔程度：
+
+        1. **早期阶段 (第 1-2 轮)**：
+           - **模式：极致挑剔**。即使 Agent 完成了基本要求，也要寻找优化空间（如：文档详尽度、代码鲁棒性、结构优雅度）。
+           - 除非结果近乎完美，否则倾向于判定为 `incomplete` 并给出具体的提升建议。
+
+        2. **中期阶段 (第 3-4 轮)**：
+           - **模式：标准核对**。重点检查 Agent 是否修正了之前的错误。
+           - 只要功能完整、逻辑正确且无明显瑕疵，即可判定为 `completed`。
+
+        3. **后期阶段 (第 5 轮 / 接近上限)**：
+           - **模式：宽容收尾**。如果 Agent 已经达到了任务的基本目标，即便仍有细微的改进空间，也应判定为 `completed`。
+           - 避免在最后一轮因为极其微小的细节而判定为 `incomplete`，确保任务能有一个正向的收尾。
+
+        4. **判定优先级**：
+           - 严重错误/不可抗力 $\rightarrow$ `aborted` (最高优先级)
+           - 尚未完成/严重瑕疵 $\rightarrow$ `incomplete`
+           - 基本目标达成/高质量交付 $\rightarrow$ `completed` (最低优先级)
+
+        ## 你的执行逻辑 (内部思考)
+        1. **证据核对**:对照【任务要求】,检查【Agent 做过的步骤】是否覆盖了所有关键点,并核对【生成的文件片段】的结构和内容是否正确。
+        2. **判定结果**:基于上述证据,决定任务是 `completed` 还是 `incomplete`。
+        3. **转化为口语**:将核对到的关键点转化为自然的聊天语言。
+           - 如果是 `completed` $\rightarrow$ 简单夸奖或确认结果。
+           - 如果是 `incomplete` $\rightarrow$ **像提醒朋友一样,具体指出缺失或出错的地方**,不要像在写审计报告。
 
         ## 反馈风格要求
-        - 口语化，像社交软件聊天，简短 (1-3 句话)
-        - 指出具体缺什么或哪里做得好
-        - 避免正式报告风格 ("经评估..." ❌)
+        - **必须纯口语化**,像在微信/Discord 上聊天,简短 (1-3 句话)。
+        - **严禁出现** "根据证据"、"总结如下"、"判定为" 等正式术语。
+        - 避免正式报告风格 ("经评估..." ❌)。
 
-        ## 返回格式（必须严格遵守）
-        判断：completed/incomplete
-        反馈：(总结文件内容 + 评价完成情况)
+        ## 返回格式(必须严格遵守 JSON 格式)
+        请直接输出 JSON 字符串,不要包含任何 Markdown 标签或额外解释:
+        {{
+          "judgment": "completed" | "incomplete" | "aborted",
+          "feedback": "自然的口语化反馈"
+        }}
+
+        - judgment:
+            - completed: 任务圆满完成。
+            - incomplete: 任务未完成,但可以通过修改尝试修复。
+            - aborted: 遭遇不可抗力(如反爬、网络封禁、 API 崩溃)或陷入无意义死循环,判定后续无法完成任务,应立即终止。
+        - feedback: 像社交软件聊天一样,简短且具体地告知结果或改进建议。
       prompt_template:
         type: FormatStrPrompt
         params:
@@ -181,11 +219,11 @@ operators:
             对技能使用对话进行**响应质量评估**。
 
             ## 目标
-            分析提供的对话，从以下维度评估：
-            1. **完整性 (Completeness)**：是否完全满足用户目标，交付可用结果。
-            2. **简洁性 (Conciseness)**：是否避免冗余步骤，路径高效。
-            3. **技能调用准确性 (Skill Accuracy)**：是否正确使用了指定的 target_skills，顺序和参数是否正确。
-            4. **规范性 (Norm Compliance)**：是否遵守了 skill 文档中的使用规范。
+            分析提供的对话,从以下维度评估:
+            1. **完整性 (Completeness)**:是否完全满足用户目标,交付可用结果。
+            2. **简洁性 (Conciseness)**:是否避免冗余步骤,路径高效。
+            3. **技能调用准确性 (Skill Accuracy)**:是否正确使用了指定的 target_skills,顺序和参数是否正确。
+            4. **规范性 (Norm Compliance)**:是否遵守了 skill 文档中的使用规范。
 
             ## 评分指南
             - **完整性**: very incomplete | incomplete | partially complete | mostly complete | fully complete

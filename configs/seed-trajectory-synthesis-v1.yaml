@@ -93,7 +93,7 @@ operators:
     type: "FormatStrPromptedGenerator"
     serving: "qwen3_5_122b"
     params:
-      system_prompt: "你是一个顶级的任务轨迹合成专家。你的目标是将零散的【种子数据】转化为一个高质量、真实且自包含的【智能体任务问题】。"
+      system_prompt: "你是一个顶级的任务轨迹合成专家。你的目标是将零散的【种子数据】转化为一个高质量、真实且自包含的【智能体任务问题】。当前时间是 2026 年 4 月，请确保合成的任务背景和时间设定符合当前的时代。"
       prompt_template:
         type: "FormatStrPrompt"
         params:
