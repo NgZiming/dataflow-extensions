@@ -1,0 +1,161 @@
+# trajectory-cleaning-pipeline.yaml
+# 两阶段轨迹清洗与审计流水线
+
+metadata:
+  name: "trajectory-cleaning-pipeline"
+  version: "1.0.0"
+  description: "两阶段轨迹清洗流水线：Hard Cleaning -> Soft Refinement -> Quality Audit"
+
+# ==================== 数据源 ====================
+data_source:
+  type: "FileDataSource"
+  params:
+    paths: [ "remote-data/wuziming/seed-trajectory-execution/test/v0002/step_00000007/part_00000002.jsonl" ]
+    format_type: "jsonl"
+
+# ==================== 存储 ====================
+storage:
+  type: "FileStorage"
+  params:
+    output_path: "final_refined_train.jsonl"
+    id_key: "warc_record_id"
+
+# ==================== Serving ====================
+serving:
+  # 假设使用 openclaw 作为精炼和审计的 LLM 引擎
+  openclaw:
+    type: "CLIOpenClawServing"
+    params:
+      model: vllm//data/share/models/Qwen3.6-35B-A3B/
+      agent_id: main
+      timeout: 1200
+      max_workers: 10
+
+# ==================== Operators ====================
+operators:
+  # --------------------------------------------------------------------------
+  # Stage 1: 确定性清洗 (Hard Cleaning)
+  # --------------------------------------------------------------------------
+  op_hard_cleaning:
+    type: HardCleaningOperator
+    params:
+      # 默认参数已在代码中定义，此处可覆盖
+      {}
+    keys:
+      input:
+        input_trajectory_key: "trajectory"
+      output:
+        output_key: "hard_cleaned_trajectory"
+
+  # --------------------------------------------------------------------------
+  # Stage 2: 语义精炼 (Soft Refinement)
+  # --------------------------------------------------------------------------
+  op_soft_refinement:
+    type: SoftRefinementOperator
+    serving: openclaw
+    params:
+      config:
+        max_chars: 12000
+        overlap_chars: 1500
+        system_prompt: "You are an expert data scientist specializing in AI agent trajectory refinement."
+        prompt_template: |
+          Your task is to refine a dialogue trajectory by removing redundant or low-value turns. 
+          
+          ### Goals:
+          1. **Remove Performative Narrations**: Delete turns that contain filler words or unnecessary self-confirmations.
+          2. **Eliminate Failure Spirals**: Remove repetitive failing actions without strategy change.
+          3. **Preserve Core Logic**: Ensure all critical tool calls and the final reasoning chain are strictly preserved.
+          
+          ### Constraints:
+          - Return the refined trajectory as a JSON list of messages.
+          - Do NOT change the content of the messages you keep.
+          - Return ONLY the JSON list.
+          
+          ### Trajectory Chunk to Refine:
+          {messages_str}
+    keys:
+      input:
+        input_trajectory_key: "hard_cleaned_trajectory"
+      output:
+        output_key: "soft_refined_trajectory"
+
+  # --------------------------------------------------------------------------
+  # Stage 3: 质量审计 (Quality Audit)
+  # --------------------------------------------------------------------------
+  op_quality_audit:
+    type: FormatStrPromptedGenerator
+    serving: openclaw
+    params:
+      prompt_template:
+        type: FormatStrPrompt
+        params:
+          f_str_template: |
+            You are a quality auditor for AI training data. Review the following refined agent trajectory.
+            
+            ### Refined Trajectory:
+            {refined_trajectory}
+            
+            ### Audit Criteria:
+            1. **Logical Coherence**: Is the flow natural? Are there any gaps where a tool result is used without the corresponding tool call?
+            2. **Executability**: If this trajectory were re-executed, would it still lead to the same final answer?
+            3. **Over-cleaning**: Were any critical success steps accidentally removed?
+            
+            ### Output Format:
+            Return a JSON object:
+            {{
+              "status": "PASS" or "FAIL",
+              "reason": "brief explanation of the verdict",
+              "score": 1-10
+            }}
+            Return ONLY the JSON.
+          on_missing: "raise"
+    keys:
+      input:
+        refined_trajectory: "soft_refined_trajectory"
+      output:
+        output_key: "audit_result"
+
+  op_audit_parse_filter:
+    type: JsonParseFilter
+    params:
+      required_fields:
+        - "status"
+      field_types:
+        status: string
+      field_values:
+        status: "PASS"
+    keys:
+      input:
+        input_key: "audit_result"
+      output:
+        output_key: "audit_result"
+
+  # --------------------------------------------------------------------------
+  # Stage 4: 最终合并 (Final Merge)
+  # --------------------------------------------------------------------------
+  op_merge_outputs:
+    type: NestExtractOperator
+    params:
+      remove_all_keys: true
+    keys:
+      input:
+        input_id_key: "warc_record_id"
+        input_trajectory_key: "soft_refined_trajectory"
+        input_audit_key: "audit_result"
+      output:
+        output_id_key: "warc_record_id"
+        output_trajectory_key: "trajectory"
+        output_audit_key: "audit_result"
+
+# ==================== Pipeline ====================
+pipeline:
+  type: "PartitionPipelineParallelRun"
+  steps:
+    - "op_hard_cleaning"
+    - "op_soft_refinement"
+    - "op_quality_audit"
+    - "op_audit_parse_filter"
+    - "op_merge_outputs"
+  execution:
+    partitions: 10
+    max_parallelism: 4

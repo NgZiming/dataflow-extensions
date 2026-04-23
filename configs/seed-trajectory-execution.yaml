@@ -10,7 +10,7 @@ metadata:
 data_source:
   type: "FileDataSource"
   params:
-    paths: [ "/data/wuziming/step_00000010_sampled_task.jsonl" ]
+    paths: [ "/data/wuziming/datasets/sampled_10k_high_quality.jsonl" ]
     format_type: "jsonl"
 
 # ==================== 存储 ====================
@@ -20,7 +20,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-execution/test/v0002/
+    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-execution/en-cc-main-2024-30/part_00000001/v0001/
     id_key: "warc_record_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp

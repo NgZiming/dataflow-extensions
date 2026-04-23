@@ -224,7 +224,7 @@ class TrajectoryFormatConverterOperator(OperatorABC):
                 call_id = tc.get("id", tc.get("id", "no_id"))
 
                 if isinstance(args, dict):
-                    args_str = json.dumps(args)
+                    args_str = json.dumps(args, ensure_ascii=False)
                 else:
                     args_str = str(args)
 
