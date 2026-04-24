@@ -5,6 +5,8 @@ from typing import Any
 
 import pandas as pd
 
+from tqdm import tqdm
+
 from dataflow import get_logger
 from dataflow.core import OperatorABC
 from dataflow.utils.registry import OPERATOR_REGISTRY
@@ -60,10 +62,17 @@ class HardCleaningOperator(OperatorABC):
                     break
 
                 start_idx = text.find(prefix)
-                end_idx = start_idx + len(prefix) + 1
-                while text[end_idx].isdigit():
+                end_idx = start_idx + len(prefix)
+                while end_idx < len(text) and text[end_idx].isdigit():
                     end_idx += 1
-                text = text.replace(text[start_idx:end_idx] + "/", "", 1)
+
+                # Try replacing with trailing slash first, then without
+                target_with_slash = text[start_idx:end_idx] + "/"
+                if target_with_slash in text:
+                    text = text.replace(target_with_slash, "", 1)
+                else:
+                    target_no_slash = text[start_idx:end_idx]
+                    text = text.replace(target_no_slash, "", 1)
             return text
         elif isinstance(text, list):
             return [self._desensitize_text(item) for item in text]
@@ -174,7 +183,7 @@ class HardCleaningOperator(OperatorABC):
         output_key: str,
     ):
         rtn = []
-        for x in df.to_dict(orient="records"):
+        for x in tqdm(df.to_dict(orient="records")):
             new_d = copy.copy(x[input_trajectory_key])
             messages = x[input_trajectory_key]["messages"]
             messages = self._clean_trajectory(messages)
