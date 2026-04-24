@@ -34,14 +34,22 @@ storage:
 
 # ==================== Serving ====================
 serving:
-  # 假设使用 openclaw 作为精炼和审计的 LLM 引擎
-  openclaw:
-    type: "CLIOpenClawServing"
+  qwen3_5_122b:
+    type: "APILLMServing_request"
     params:
-      model: vllm//data/share/models/Qwen3.6-35B-A3B/
-      agent_id: main
-      timeout: 1200
-      max_workers: 10
+      api_url: "http://10.105.169.29:8000/v1/chat/completions"
+      model_name: "/data/share/models/Qwen3.5-122B-A10B/"
+      max_workers: 150
+      max_completion_tokens: 8192
+      read_timeout: 300
+      temperature: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repetition_penalty: 1.0
+      chat_template_kwargs:
+        enable_thinking: false
 
 # ==================== Operators ====================
 operators:
@@ -78,25 +86,41 @@ operators:
   # --------------------------------------------------------------------------
   op_soft_refinement:
     type: SoftRefinementOperator
-    serving: openclaw
+    serving: qwen3_5_122b
     params:
-      config:
-        max_chars: 12000
-        overlap_chars: 1500
-        system_prompt: "你是一个专注于 AI Agent 轨迹精炼的数据科学家。你的任务是精炼一段对话轨迹，通过删除冗余或低价值的轮次来提升数据质量。"
-        prompt_template: |
-          ### 目标:
-          1. **剔除表演性叙述**: 删除包含填充词、AI 习惯性废话（例如: “让我先检查...”、“既然我已经...”）或不增加逻辑价值的无意义自我确认。
-          2. **消除无效失败螺旋**: 识别并删除 Agent 在没有改变策略或获得新信息的情况下，反复尝试同一错误操作的序列。仅保留第一次失败和最终的解决/转向步骤。
-          3. **保留核心逻辑与边界**: 确保所有关键的工具调用、成功的执行结果以及最终的推理链条被严格保留。由于处理的是分片(chunk)，请谨慎对待片段开头或结尾的步骤，以免破坏与前后分片的连续性。
+      max_tokens: 12000
+      overlap_tokens: 1500
+      system_prompt: "你是一个专注于 AI Agent 轨迹精炼的数据科学家。你的任务是精炼一段对话轨迹，通过删除冗余或低价值的轮次来提升数据质量。"
+      prompt_template: |
+        你正在处理一段对话轨迹的**压缩分片 (Compressed Fragment)**。
 
-          ### 约束:
-          - 以 JSON 列表形式返回精炼后的轨迹消息。
-          - **严禁修改**保留消息的原始内容。
-          - 不要添加任何解释或前导词。仅返回 JSON 列表。
+        **请注意**：为了适配上下文长度，输入内容已进行了初步的 Token 级压缩。这意味着部分非关键的描述细节已被简化，但所有关键的工具调用、执行结果及核心逻辑链条均已完整保留。
 
-          ### 待精炼的轨迹分片:
-          {messages_str}
+        你的任务是进行**语义层面的精炼**。请不要返回完整的消息内容，而应输出一个**决策映射表 (Decision Map)**，告知哪些消息 ID 需要保留，哪些需要剔除。
+
+        ### 目标:
+        1. **识别并剔除表演性叙述 [PERFORM]**: 删除包含填充词、AI 习惯性废话（例如: “让我先检查...”、“既然我已经...”）或不增加逻辑价值的无意义自我确认。
+        2. **识别并剔除无效失败螺旋 [SPIRAL]**: 识别并删除 Agent 在没有改变策略或获得新信息的情况下，反复尝试同一错误操作的序列。
+        3. **识别并剔除语义冗余 [REDUNDANT]**: 删除重复信息或没有新逻辑价值的轮次。
+        4. **严格保留核心逻辑**: 确保所有关键的工具调用、成功的执行结果以及最终的推理链条被严格保留。
+
+        ### 输出格式 (严格 JSON):
+        仅返回一个包含两个键的 JSON 对象：
+        - `keep`: 一个列表，包含所有必须保留的消息 ID。
+        - `drop`: 一个字典，键为剔除的消息 ID，值为简短的剔除理由（使用 [PERFORM], [SPIRAL], [REDUNDANT] 标签）。
+
+        示例:
+        {{
+          "keep": ["m1", "m4"],
+          "drop": {{"m2": "[PERFORM] 填充词", "m3": "[SPIRAL] 重复失败"}}
+        }}
+
+        ### 约束:
+        - **严禁输出消息原始内容**。
+        - 不要添加任何解释或前导词。仅返回 JSON 对象。
+
+        ### 待精炼的轨迹分片:
+        {messages_str}
     keys:
       input:
         input_full_trajectory_key: "hard_cleaned_trajectory"
@@ -110,7 +134,7 @@ operators:
   # --------------------------------------------------------------------------
   op_quality_audit:
     type: FormatStrPromptedGenerator
-    serving: openclaw
+    serving: qwen3_5_122b
     params:
       prompt_template:
         type: FormatStrPrompt
