@@ -18,13 +18,15 @@ class TrajectoryContentCompressor(OperatorABC):
     本算子不删除轮次，仅压缩单条消息内部的内容。
     """
 
-    def __init__(self, config: dict | None = None):
+    def __init__(
+        self,
+        max_content_len: int = 2000,
+        keep_len: int = 1000,
+        **kwargs,
+    ):
         self.logger = get_logger()
-        self.config = config or {}
-        # 触发截断的阈值
-        self.max_content_len = self.config.get("max_content_len", 2000)
-        # 保留头部和尾部的长度
-        self.keep_len = self.config.get("keep_len", 1000)
+        self.max_content_len = max_content_len
+        self.keep_len = keep_len
 
     @staticmethod
     def get_desc(lang: str = "zh"):

@@ -8,8 +8,7 @@ from dataflow_extensions.operators.agentic.trajectory_content_compressor import 
 @pytest.fixture
 def compressor():
     # 使用较小的阈值以便于测试
-    config = {"max_content_len": 20, "keep_len": 5}
-    return TrajectoryContentCompressor(config)
+    return TrajectoryContentCompressor(max_content_len=20, keep_len=5)
 
 
 def test_compress_text_short(compressor):
