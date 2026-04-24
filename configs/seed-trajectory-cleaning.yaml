@@ -26,7 +26,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-cleaning/test/v0003/
+    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-cleaning/test/v0004/
     id_key: "warc_record_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
@@ -88,8 +88,8 @@ operators:
     type: SoftRefinementOperator
     serving: qwen3_5_122b
     params:
-      max_tokens: 12000
-      overlap_tokens: 1500
+      max_tokens: 120000
+      overlap_tokens: 5000
       system_prompt: "你是一个专注于 AI Agent 轨迹精炼的数据科学家。你的任务是精炼一段对话轨迹，通过删除冗余或低价值的轮次来提升数据质量。"
       prompt_template: |
         你正在处理一段对话轨迹的**压缩分片 (Compressed Fragment)**。

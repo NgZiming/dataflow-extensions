@@ -81,6 +81,8 @@ class SoftRefinementOperator(OperatorABC):
         resp = resp.strip()
         if resp.startswith("```json"):
             resp = resp[7:]
+        if resp.startswith("```"):
+            resp = resp[3:]
         if resp.endswith("```"):
             resp = resp[:-3]
         return resp.strip()
@@ -136,7 +138,11 @@ class SoftRefinementOperator(OperatorABC):
             start_idx = max(start_idx + 1, end_idx - backtrack_count)
 
             # 安全检查：防止单条消息过大导致死循环
-            if len(chunk_messages) == 1 and token_lengths[start_idx if start_idx < len(token_lengths) else -1] > self.max_tokens:
+            if (
+                len(chunk_messages) == 1
+                and token_lengths[start_idx if start_idx < len(token_lengths) else -1]
+                > self.max_tokens
+            ):
                 start_idx += 1
 
         return chunks
@@ -188,7 +194,7 @@ class SoftRefinementOperator(OperatorABC):
         all_prompts = []
         mapping = []  # (record_index, chunk_index)
 
-        for idx, x in enumerate(records):
+        for idx, x in tqdm(enumerate(records), total=len(records)):
             compressed_data = x.get(input_compressed_trajectory_key)
             if compressed_data is None:
                 continue
