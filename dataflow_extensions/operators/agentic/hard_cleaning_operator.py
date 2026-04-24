@@ -43,66 +43,27 @@ class HardCleaningOperator(OperatorABC):
         return "Deterministic cleaning for synthetic trajectories: path desensitization, removing invalid identity probes, and eliminating redundant I/O/checks."
 
     def _desensitize_text(self, text: Any) -> Any:
-        """递归地对所有字符串进行路径脱敏，采用线性扫描避免正则炸弹风险。"""
+        """
+        递归地对所有字符串进行路径脱敏。
+        目标是将 /root/.openclaw/agents/task-XX/path/to/file 简化为 ./path/to/file
+        """
         if isinstance(text, str):
-            # 定义需要匹配的根路径前缀
             prefixes = ["/root/.openclaw/agents/task-", "~/.openclaw/agents/task-"]
 
-            # 只要文本中还包含任何一个前缀，就继续处理
-            changed = True
-            while changed:
-                changed = False
-                # 寻找当前最早出现的匹配前缀
-                earliest_idx = -1
-                matched_prefix = None
-
-                for p in prefixes:
-                    idx = text.find(p)
-                    if idx != -1 and (earliest_idx == -1 or idx < earliest_idx):
-                        earliest_idx = idx
-                        matched_prefix = p
-
-                if matched_prefix:
-                    # 1. 确定 task-XX 的结束位置
-                    num_start = earliest_idx + len(matched_prefix)
-                    num_end = num_start
-                    while num_end < len(text) and text[num_end].isdigit():
-                        num_end += 1
-
-                    # 如果后面没有数字，则这不是一个有效的 task-XX 路径
-                    if num_end == num_start:
-                        # 为了防止死循环，我们将这个特定的匹配点标记为已处理（通过临时替换或跳过）
-                        # 这里简单处理：将此前缀暂时替换为不可见字符或直接跳过
-                        # 但更稳妥的是使用一个 offset 记录位置。
-                        # 为了简化且保证性能，我们在这里直接将此段标记为处理过的。
-                        # 这里改用一种更鲁棒的方式：记录已处理位置
+            while True:
+                found = False
+                for prefix in prefixes:
+                    if prefix in text:
+                        found = True
                         break
+                if not found:
+                    break
 
-                    # 2. 确定路径的完整结束位置（到空格、引号或逗号为止）
-                    path_end = num_end
-                    while path_end < len(text) and text[path_end] not in " \t\n\r\"'),":
-                        path_end += 1
-
-                    full_path = text[earliest_idx:path_end]
-
-                    # 3. 执行简化逻辑
-                    if "/assets/" in full_path:
-                        replacement = full_path.replace(
-                            text[earliest_idx:num_end] + "/", "./assets/"
-                        )
-                        # 如果 assets 在中间，把前面部分也换掉
-                        if replacement == full_path:  # 处理 assets 没在紧随其后的情况
-                            replacement = (
-                                "./" + full_path.split("/assets/", 1)[-1]
-                            )  # 简化处理
-                    elif full_path.endswith("/"):
-                        replacement = "./" + full_path[num_end + 1 :]
-                    else:
-                        replacement = "." + full_path[num_end:]
-
-                    text = text[:earliest_idx] + replacement + text[path_end:]
-                    changed = True
-
+                start_idx = text.find(prefix)
+                end_idx = start_idx + len(prefix) + 1
+                while text[end_idx].isdigit():
+                    end_idx += 1
+                text = text.replace(text[start_idx:end_idx] + "/", "", 1)
             return text
         elif isinstance(text, list):
             return [self._desensitize_text(item) for item in text]
@@ -128,9 +89,10 @@ class HardCleaningOperator(OperatorABC):
             if role == "assistant" and "tool_calls" in msg:
                 found_probe = False
                 for call in msg["tool_calls"]:
-                    if call.get("name") == "read":
+                    func_info = call.get("function", {})
+                    if func_info.get("name") == "read":
                         try:
-                            args = json.loads(call.get("arguments", "{}"))
+                            args = json.loads(func_info.get("arguments", "{}"))
                             path = args.get("path", "")
                             filename = path.split("/")[-1]
                             if filename in self.identity_files and (i + 1) < len(
@@ -159,9 +121,10 @@ class HardCleaningOperator(OperatorABC):
                 skip_msg = False
 
                 for call in msg["tool_calls"]:
-                    name = call.get("name")
+                    func_info = call.get("function", {})
+                    name = func_info.get("name")
                     try:
-                        args = json.loads(call.get("arguments", "{}"))
+                        args = json.loads(func_info.get("arguments", "{}"))
                         if name == "read":
                             path = args.get("path", "")
                             if path == last_read_path:

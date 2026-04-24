@@ -133,10 +133,10 @@ class SoftRefinementOperator(OperatorABC):
                 if overlap_sum >= self.overlap_tokens:
                     break
 
-            start_idx = end_idx - backtrack_count
+            start_idx = max(start_idx + 1, end_idx - backtrack_count)
 
             # 安全检查：防止单条消息过大导致死循环
-            if len(chunk_messages) == 1 and token_lengths[start_idx] > self.max_tokens:
+            if len(chunk_messages) == 1 and token_lengths[start_idx if start_idx < len(token_lengths) else -1] > self.max_tokens:
                 start_idx += 1
 
         return chunks
@@ -263,7 +263,7 @@ class SoftRefinementOperator(OperatorABC):
             x[output_full_key]["message"] = full_refined
             x[output_full_key]["total_steps"] = len(full_refined)
 
-            x[output_compressed_key] = copy.copy(x[output_compressed_key])
+            x[output_compressed_key] = copy.copy(x[input_compressed_trajectory_key])
             x[output_compressed_key]["message"] = compressed_refined
             x[output_compressed_key]["total_steps"] = len(compressed_refined)
 

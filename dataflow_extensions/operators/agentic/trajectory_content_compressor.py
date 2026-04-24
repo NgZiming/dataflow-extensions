@@ -1,4 +1,5 @@
 import json
+import copy
 import pandas as pd
 from typing import Any, List, Dict
 
@@ -55,8 +56,8 @@ class TrajectoryContentCompressor(OperatorABC):
 
     def _compress_message(self, msg: Dict) -> Dict:
         """递归压缩消息中的所有潜在长文本字段。"""
-        # 浅拷贝，避免修改原数据
-        new_msg = msg.copy()
+        # 使用深拷贝，彻底避免修改原输入数据的引用污染
+        new_msg = copy.deepcopy(msg)
 
         # 1. 压缩 content
         if "content" in new_msg and new_msg["content"]:
@@ -70,14 +71,15 @@ class TrajectoryContentCompressor(OperatorABC):
 
         # 3. 压缩 tool_calls 中的 arguments
         if "tool_calls" in new_msg and isinstance(new_msg["tool_calls"], list):
-            new_tool_calls = []
             for call in new_msg["tool_calls"]:
-                new_call = call.copy()
-                if "function" in new_call and "arguments" in new_call["function"]:
-                    args = new_call["function"]["arguments"]
-                    new_call["function"]["arguments"] = self._compress_text(args)
-                new_tool_calls.append(new_call)
-            new_msg["tool_calls"] = new_tool_calls
+                if "function" in call and "arguments" in call["function"]:
+                    args = call["function"]["arguments"]
+                    try:
+                        # 尝试规范化 JSON 字符串，避免压缩时截断不一致
+                        args = json.dumps(json.loads(args), ensure_ascii=False)
+                    except:
+                        pass
+                    call["function"]["arguments"] = self._compress_text(args)
 
         return new_msg
 
@@ -92,19 +94,18 @@ class TrajectoryContentCompressor(OperatorABC):
                 rtn.append(x)
                 continue
 
-            # 兼容包裹格式
-            if isinstance(trajectory_data, dict) and "trajectory" in trajectory_data:
-                messages = trajectory_data["trajectory"]
-            elif isinstance(trajectory_data, list):
-                messages = trajectory_data
-            else:
-                messages = None
-
-            if isinstance(messages, list):
-                # 压缩所有消息，生成一个新的轨迹列表
+            # 严格遵循标准包裹格式: {"messages": [...], ...}
+            if isinstance(trajectory_data, dict) and "messages" in trajectory_data:
+                messages = trajectory_data["messages"]
+                # 压缩消息
                 compressed_messages = [self._compress_message(m) for m in messages]
-                x[output_key] = compressed_messages
+
+                # 保持原字典结构，仅替换 messages 内容
+                new_trajectory_data = trajectory_data.copy()
+                new_trajectory_data["messages"] = compressed_messages
+                x[output_key] = new_trajectory_data
             else:
+                # 如果不符合标准包裹格式，则视为不可压缩或异常数据，原样返回
                 x[output_key] = trajectory_data
 
             rtn.append(x)
