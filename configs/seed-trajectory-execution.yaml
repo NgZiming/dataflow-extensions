@@ -180,19 +180,6 @@ operators:
   # Stage 2: 轨迹后处理 (Post-processing)
   # ==========================================================================
 
-  op_trajectory_cleaner:
-    type: OpenClawTrajectorySimplifierFilter
-    params:
-      clean_thinking: true
-      clean_approval_pending: true
-      keep_errors: true
-      remove_session_init_tools: true
-    keys:
-      input:
-        input_trajectory_key: "generated_trajectory"
-      output:
-        output_key: "trajectory_cleaned"
-
   op_trajectory_format_converter:
     type: TrajectoryFormatConverterOperator
     params:
@@ -204,74 +191,7 @@ operators:
         output_key: "training_format"
 
   # ==========================================================================
-  # Stage 3: 轨迹质量评价 (Trajectory Evaluation)
-  # ==========================================================================
-
-  op_trajectory_quality_filter:
-    type: FormatStrPromptedGenerator
-    serving: qwen3_5_122b
-    params:
-      prompt_template:
-        type: FormatStrPrompt
-        params:
-          f_str_template: |
-            ## 任务
-            对技能使用对话进行**响应质量评估**。
-
-            ## 目标
-            分析提供的对话,从以下维度评估:
-            1. **完整性 (Completeness)**:是否完全满足用户目标,交付可用结果。
-            2. **简洁性 (Conciseness)**:是否避免冗余步骤,路径高效。
-            3. **技能调用准确性 (Skill Accuracy)**:是否正确使用了指定的 target_skills,顺序和参数是否正确。
-            4. **规范性 (Norm Compliance)**:是否遵守了 skill 文档中的使用规范。
-
-            ## 评分指南
-            - **完整性**: very incomplete | incomplete | partially complete | mostly complete | fully complete
-            - **简洁性**: very redundant | redundant | average | concise | very concise
-            - **准确性**: very inaccurate | inaccurate | partially accurate | mostly accurate | fully accurate
-            - **规范性**: very poor | poor | average | good | excellent
-
-            ## 响应分析
-            ### 对话轨迹
-            ```
-            {input_trajectory_json_key}
-            ```
-
-            ## 输出格式 (JSON)
-            {{
-              "completeness": {{ "reasoning": "...", "rating": "..." }},
-              "conciseness": {{ "reasoning": "...", "rating": "..." }},
-              "skill_usage_accuracy": {{ "reasoning": "...", "rating": "...", "used_skills": [], "missing_skills": [], "misused_skills": [] }},
-              "skill_usage_norm_compliance": {{ "reasoning": "...", "rating": "...", "skills_checked": [ {{ "skill_name": "...", "compliance_status": "...", "violations": [] }} ] }}
-            }}
-          on_missing: "raise"
-    keys:
-      input:
-        input_trajectory_json_key: "trajectory_cleaned"
-      output:
-        output_key: "trajectory_annotation"
-
-  op_traj_annotation_parser:
-    type: JsonParseFilter
-    params:
-      required_fields:
-        - "completeness"
-        - "conciseness"
-        - "skill_usage_accuracy"
-        - "skill_usage_norm_compliance"
-      field_types:
-        completeness: dict
-        conciseness: dict
-        skill_usage_accuracy: dict
-        skill_usage_norm_compliance: dict
-    keys:
-      input:
-        input_key: "trajectory_annotation"
-      output:
-        output_key: "trajectory_annotation"
-
-  # ==========================================================================
-  # Stage 4: 最终合并 (Final Merge)
+  # Stage 3: 最终合并 (Final Merge)
   # ==========================================================================
 
   op_merge_outputs:
@@ -286,7 +206,6 @@ operators:
         input_metadata_key: "metadata"
         input_task_key: "task"
         input_trajectory_key: "training_format"
-        input_traj_annotation_key: "trajectory_annotation"
         input_files_data_key: "file_contents"
       output:
         output_id_key: "warc_record_id"
@@ -295,7 +214,6 @@ operators:
         output_metadata_key: "metadata"
         output_task_key: "task"
         output_trajectory_key: "trajectory"
-        output_traj_annotation_key: "trajectory_quality"
         output_files_data_key: "file_contents"
 
 # ==================== Pipeline ====================
@@ -304,10 +222,7 @@ pipeline:
   steps:
     - "op_extract_task_fields"
     - "op_trajectory_generator"
-    - "op_trajectory_cleaner"
     - "op_trajectory_format_converter"
-    - "op_trajectory_quality_filter"
-    - "op_traj_annotation_parser"
     - "op_merge_outputs"
   execution:
     partitions: 10
