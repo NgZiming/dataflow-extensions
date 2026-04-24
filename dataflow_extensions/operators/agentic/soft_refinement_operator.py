@@ -36,7 +36,6 @@ class SoftRefinementOperator(OperatorABC):
         overlap_tokens: int = 1000,
         system_prompt: str = "You are an expert data scientist specializing in AI agent trajectory refinement.",
         prompt_template: str | None = None,
-        **kwargs,
     ):
         self.logger = get_logger()
         self.max_tokens = max_tokens
@@ -75,7 +74,7 @@ class SoftRefinementOperator(OperatorABC):
 
     def _get_token_count(self, text: str) -> int:
         """使用 jieba_fast 快速估算 token 数量。"""
-        return len(jieba_fast.lcut(text))
+        return sum([1 for _ in jieba_fast.cut(text)])
 
     def _clean_json_response(self, resp: str) -> str:
         """Simply remove markdown json tags if present."""
