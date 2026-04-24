@@ -26,6 +26,7 @@ class SoftRefinementOperator(OperatorABC):
 
     def __init__(
         self,
+        llm_serving: LLMServingABC,
         max_tokens: int = 10000,
         overlap_tokens: int = 1000,
         system_prompt: str = "You are an expert data scientist specializing in AI agent trajectory refinement.",
@@ -53,13 +54,13 @@ class SoftRefinementOperator(OperatorABC):
             "- `drop`: A dictionary where keys are IDs of dropped messages and values are brief reasons using tags like [PERFORM], [SPIRAL], or [REDUNDANT].\n\n"
             "Example:\n"
             "{{\n"
-            "  \"keep\": [\"m1\", \"m4\"],\n"
-            "  \"drop\": {{\"m2\": \"[PERFORM] filler words\", \"m3\": \"[SPIRAL] repetitive fail\"}}\n"
+            '  "keep": ["m1", "m4"],\n'
+            '  "drop": {{"m2": "[PERFORM] filler words", "m3": "[SPIRAL] repetitive fail"}}\n'
             "}}\n\n"
             "### Trajectory Chunk to Refine:\n"
             "{messages_str}"
         )
-        self.llm_serving: LLMServingABC | None = None
+        self.llm_serving: LLMServingABC = llm_serving
 
     @staticmethod
     def get_desc(lang: str = "zh"):
@@ -200,7 +201,9 @@ class SoftRefinementOperator(OperatorABC):
 
         return all_prompts, mapping
 
-    def _process_responses(self, responses: List[str], mapping: List[tuple[int, int]], num_records: int) -> List[List[tuple[int, List[str]]]]:
+    def _process_responses(
+        self, responses: List[str], mapping: List[tuple[int, int]], num_records: int
+    ) -> List[List[tuple[int, List[str]]]]:
         """2. 将 LLM 的响应（决策映射）映射回对应的记录和分片。"""
         traj_chunk_results = [[] for _ in range(num_records)]
 
@@ -208,13 +211,15 @@ class SoftRefinementOperator(OperatorABC):
             try:
                 cleaned_resp = self._clean_json_response(resp)
                 decision = json.loads(cleaned_resp)
-                
+
                 # 提取 keep 列表作为最终保留的 ID 集合
                 keep_ids = decision.get("keep", [])
                 if isinstance(keep_ids, list):
                     traj_chunk_results[rec_idx].append((chunk_idx, keep_ids))
                 else:
-                    self.logger.warning(f"LLM returned invalid 'keep' format for record {rec_idx} chunk {chunk_idx}.")
+                    self.logger.warning(
+                        f"LLM returned invalid 'keep' format for record {rec_idx} chunk {chunk_idx}."
+                    )
             except json.JSONDecodeError:
                 self.logger.warning(
                     f"LLM returned invalid JSON for record {rec_idx} chunk {chunk_idx}."
@@ -222,18 +227,18 @@ class SoftRefinementOperator(OperatorABC):
         return traj_chunk_results
 
     def _finalize_records(
-        self, 
-        records: List[Dict], 
-        traj_chunk_results: List[List[tuple[int, List[str]]]], 
-        input_full_trajectory_key: str, 
-        input_compressed_trajectory_key: str, 
-        output_full_key: str, 
-        output_compressed_key: str
+        self,
+        records: List[Dict],
+        traj_chunk_results: List[List[tuple[int, List[str]]]],
+        input_full_trajectory_key: str,
+        input_compressed_trajectory_key: str,
+        output_full_key: str,
+        output_compressed_key: str,
     ) -> List[Dict]:
         """3. 根据保留 ID 集合还原完整和压缩的轨迹。"""
         for idx, x in enumerate(records):
             chunks_for_this_traj = traj_chunk_results[idx]
-            
+
             full_msgs = self._resolve_messages(x.get(input_full_trajectory_key))
             comp_msgs = self._resolve_messages(x.get(input_compressed_trajectory_key))
 
@@ -247,7 +252,7 @@ class SoftRefinementOperator(OperatorABC):
             chunks_for_this_traj.sort(key=lambda item: item[0])
             for _, keep_ids in chunks_for_this_traj:
                 seen_ids.update(keep_ids)
-            
+
             # 根据 ID 集合过滤原消息，保证顺序
             full_refined = [msg for msg in full_msgs if msg.get("id") in seen_ids]
             compressed_refined = [msg for msg in comp_msgs if msg.get("id") in seen_ids]
@@ -315,9 +320,7 @@ class SoftRefinementOperator(OperatorABC):
         input_compressed_trajectory_key: str,
         output_full_key: str,
         output_compressed_key: str,
-        llm_serving: LLMServingABC,
     ) -> list[str]:
-        self.llm_serving = llm_serving
         df = storage.read("dataframe")
         refined_df = self.run_data_frame(
             df,
