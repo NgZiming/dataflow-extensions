@@ -1,0 +1,216 @@
+# trajectory-cleaning-pipeline.yaml
+# 两阶段轨迹清洗与审计流水线
+
+metadata:
+  name: "trajectory-cleaning-pipeline"
+  version: "1.0.0"
+  description: "两阶段轨迹清洗流水线:Hard Cleaning -> Soft Refinement -> Quality Audit"
+
+# ==================== 数据源 ====================
+data_source:
+  type: "S3DataSource"
+  params:
+    endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    s3_paths:
+      - s3://pedia-doc-ai/wuziming/seed-trajectory-execution/test/v0002/step_00000007/
+    format_type: "jsonl"
+    cache_dir: /data/wuziming/tmp
+    cache_max_size_gb: 300
+
+# ==================== 存储 ====================
+storage:
+  type: "S3Storage"
+  params:
+    endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-execution/test/v0002/step_00000007/refined/
+    id_key: "warc_record_id"
+    cache_type: "jsonl"
+    cache_dir: /data/wuziming/tmp
+    cache_max_size_gb: 300
+
+# ==================== Serving ====================
+serving:
+  # 假设使用 openclaw 作为精炼和审计的 LLM 引擎
+  openclaw:
+    type: "CLIOpenClawServing"
+    params:
+      model: vllm//data/share/models/Qwen3.6-35B-A3B/
+      agent_id: main
+      timeout: 1200
+      max_workers: 10
+
+# ==================== Operators ====================
+operators:
+  # --------------------------------------------------------------------------
+  # Stage 1: 确定性清洗 (Hard Cleaning)
+  # --------------------------------------------------------------------------
+  op_hard_cleaning:
+    type: HardCleaningOperator
+    params:
+      # 默认参数已在代码中定义,此处可覆盖
+      {}
+    keys:
+      input:
+        input_trajectory_key: "trajectory"
+      output:
+        output_key: "hard_cleaned_trajectory"
+
+  # --------------------------------------------------------------------------
+  # Stage 1.5: 内容压缩 (Content Compression)
+  # --------------------------------------------------------------------------
+  op_content_compression:
+    type: TrajectoryContentCompressor
+    params:
+      max_content_len: 5000
+      keep_len: 2000
+    keys:
+      input:
+        input_trajectory_key: "hard_cleaned_trajectory"
+      output:
+        output_key: "compressed_trajectory"
+
+  # --------------------------------------------------------------------------
+  # Stage 2: 语义精炼 (Soft Refinement)
+  # --------------------------------------------------------------------------
+  op_soft_refinement:
+    type: SoftRefinementOperator
+    serving: openclaw
+    params:
+      config:
+        max_chars: 12000
+        overlap_chars: 1500
+        system_prompt: "你是一个专注于 AI Agent 轨迹精炼的数据科学家。你的任务是精炼一段对话轨迹，通过删除冗余或低价值的轮次来提升数据质量。"
+        prompt_template: |
+          ### 目标:
+          1. **剔除表演性叙述**: 删除包含填充词、AI 习惯性废话（例如: “让我先检查...”、“既然我已经...”）或不增加逻辑价值的无意义自我确认。
+          2. **消除无效失败螺旋**: 识别并删除 Agent 在没有改变策略或获得新信息的情况下，反复尝试同一错误操作的序列。仅保留第一次失败和最终的解决/转向步骤。
+          3. **保留核心逻辑与边界**: 确保所有关键的工具调用、成功的执行结果以及最终的推理链条被严格保留。由于处理的是分片(chunk)，请谨慎对待片段开头或结尾的步骤，以免破坏与前后分片的连续性。
+
+          ### 约束:
+          - 以 JSON 列表形式返回精炼后的轨迹消息。
+          - **严禁修改**保留消息的原始内容。
+          - 不要添加任何解释或前导词。仅返回 JSON 列表。
+
+          ### 待精炼的轨迹分片:
+          {messages_str}
+    keys:
+      input:
+        input_full_trajectory_key: "hard_cleaned_trajectory"
+        input_compressed_trajectory_key: "compressed_trajectory"
+      output:
+        output_full_key: "soft_refined_full"
+        output_compressed_key: "soft_refined_compressed"
+
+  # --------------------------------------------------------------------------
+  # Stage 3: 质量审计 (Quality Audit)
+  # --------------------------------------------------------------------------
+  op_quality_audit:
+    type: FormatStrPromptedGenerator
+    serving: openclaw
+    params:
+      prompt_template:
+        type: FormatStrPrompt
+        params:
+          f_str_template: |
+            ## 任务
+            对精炼后的技能使用对话进行**综合质量审计与响应评估**。
+
+            ## 目标
+            分析提供的轨迹,从两个核心维度进行评估:
+
+            ### 1. 精炼正确性审计 (Refinement Audit) - 判定是否可用于训练
+            重点检查语义精炼过程是否导致了逻辑受损:
+            - **逻辑连贯性 (Coherence)**: 检查是否存在不合理的跳跃。例如: 出现了某个工具的执行结果,但之前对应的工具调用被删除了。
+            - **关键步骤保留**: 是否误删了达成目标所必须的中间步骤或关键推理。
+            - **可执行性 (Executability)**: 如果按照此精炼轨迹重新执行,是否仍能得出相同结果。
+
+            ### 2. 响应质量评估 (Quality Evaluation) - 评估最终质量
+            - **完整性 (Completeness)**: 是否完全满足用户目标,交付可用结果。
+            - **简洁性 (Conciseness)**: 是否避免冗余步骤,路径高效。
+            - **技能调用准确性 (Skill Accuracy)**: 是否正确使用了指定的 target_skills,顺序和参数是否正确。
+            - **规范性 (Norm Compliance)**: 是否遵守了 skill 文档中的使用规范。
+
+            ## 评分指南
+            - **审计判定**: `PASS` (逻辑连贯,无关键缺失) | `FAIL` (出现逻辑跳跃或过度删减)
+            - **完整性**: very incomplete | incomplete | partially complete | mostly complete | fully complete
+            - **简洁性**: very redundant | redundant | average | concise | very concise
+            - **准确性**: very inaccurate | inaccurate | partially accurate | mostly accurate | fully accurate
+            - **规范性**: very poor | poor | average | good | excellent
+
+            ## 响应分析
+            ### 精炼后的对话轨迹
+            ```
+            {refined_trajectory}
+            ```
+
+            ## 输出格式 (JSON)
+            {{
+              "audit": {{
+                "status": "PASS" | "FAIL",
+                "reasoning": "详细说明为何判定为 PASS 或 FAIL,特别是关于逻辑跳跃的分析"
+              }},
+              "evaluation": {{
+                "completeness": {{ "reasoning": "...", "rating": "..." }},
+                "conciseness": {{ "reasoning": "...", "rating": "..." }},
+                "skill_usage_accuracy": {{ "reasoning": "...", "rating": "...", "used_skills": [], "missing_skills": [], "misused_skills": [] }},
+                "skill_usage_norm_compliance": {{ "reasoning": "...", "rating": "...", "skills_checked": [ {{ "skill_name": "...", "compliance_status": "...", "violations": [] }} ] }}
+              }}
+            }}
+          on_missing: "raise"
+    keys:
+      input:
+        refined_trajectory: "soft_refined_compressed"
+      output:
+        output_key: "audit_result"
+
+  op_audit_parse_filter:
+    type: JsonParseFilter
+    params:
+      required_fields:
+        - "audit"
+        - "evaluation"
+      field_types:
+        audit: dict
+        evaluation: dict
+      field_values:
+        audit.status: "PASS"
+    keys:
+      input:
+        input_key: "audit_result"
+      output:
+        output_key: "audit_result"
+
+  # --------------------------------------------------------------------------
+  # Stage 4: 最终合并 (Final Merge)
+  # --------------------------------------------------------------------------
+  op_merge_outputs:
+    type: NestExtractOperator
+    params:
+      remove_all_keys: true
+    keys:
+      input:
+        input_id_key: "warc_record_id"
+        input_trajectory_key: "soft_refined_full"
+        input_audit_key: "audit_result"
+      output:
+        output_id_key: "warc_record_id"
+        output_trajectory_key: "trajectory"
+        output_audit_key: "trajectory_quality"
+
+# ==================== Pipeline ====================
+pipeline:
+  type: "PartitionPipelineParallelRun"
+  steps:
+    - "op_hard_cleaning"
+    - "op_content_compression"
+    - "op_soft_refinement"
+    - "op_quality_audit"
+    - "op_audit_parse_filter"
+    - "op_merge_outputs"
+  execution:
+    partitions: 10
+    max_parallelism: 4

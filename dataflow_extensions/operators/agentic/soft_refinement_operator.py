@@ -23,7 +23,7 @@ class SoftRefinementOperator(OperatorABC):
     - 批量调用 LLMServingABC 实现高效精炼。
     """
 
-    def __init__(self, config: dict | None = None):
+    def __init__(self, llm_serving: LLMServingABC, config: dict | None = None):
         self.logger = get_logger()
         self.config = config or {}
         self.max_chars = self.config.get("max_chars", 10000)
@@ -54,7 +54,7 @@ class SoftRefinementOperator(OperatorABC):
             "### Trajectory Chunk to Refine:\n"
             "{messages_str}",
         )
-        self.llm_serving: LLMServingABC | None = None
+        self.llm_serving: LLMServingABC = llm_serving
 
     @staticmethod
     def get_desc(lang: str = "zh"):
@@ -132,8 +132,13 @@ class SoftRefinementOperator(OperatorABC):
 
         return chunks
 
-    def _merge_chunks(self, chunks_results: List[List[Dict]]) -> List[str]:
-        """合并分片结果并提取保留的消息 ID。"""
+    def _merge_chunks(
+        self,
+        chunks_results: List[List[Dict]],
+        full_messages: List[Dict],
+        compressed_messages: List[Dict],
+    ) -> Dict[str, Any]:
+        """合并分片结果，并分别从完整轨迹和压缩轨迹中还原内容。"""
         merged_ids = []
         seen_ids = set()
 
@@ -146,45 +151,30 @@ class SoftRefinementOperator(OperatorABC):
                     continue
                 seen_ids.add(msg_id)
                 merged_ids.append(msg_id)
-        return merged_ids
 
-    def run_data_frame(
-        self, df: pd.DataFrame, input_trajectory_key: str, output_key: str
-    ):
-        # Initialize LLM service
-        if self.llm_serving is None:
-            # Assume LLMServingABC instance is injected or handled in run()
-            pass
+        # 还原完整内容 (从 full_messages 还原)
+        full_refined = [msg for msg in full_messages if msg.get("id") in seen_ids]
 
-        records = df.to_dict(orient="records")
+        # 还原压缩内容 (从 compressed_messages 还原)
+        compressed_refined = [
+            msg for msg in compressed_messages if msg.get("id") in seen_ids
+        ]
+
+        return {"full": full_refined, "compressed": compressed_refined}
+
+    def _collect_chunks(
+        self, records: List[Dict], input_compressed_trajectory_key: str
+    ) -> tuple[List[str], List[tuple[int, int]]]:
+        """1. 从所有记录中收集需要处理的轨迹分片。"""
         all_prompts = []
         mapping = []  # (record_index, chunk_index)
 
-        # 1. Collect all chunks from all trajectories
         for idx, x in enumerate(records):
-            trajectory_data = x.get(input_trajectory_key)
-            if trajectory_data is None:
+            compressed_data = x.get(input_compressed_trajectory_key)
+            if compressed_data is None:
                 continue
 
-            if isinstance(trajectory_data, dict):
-                # Primary: Look for 'messages' directly in the trajectory object (per Schema)
-                if "messages" in trajectory_data:
-                    messages = trajectory_data["messages"]
-                # Secondary: Handle cases where it might be nested under another 'trajectory' key
-                elif "trajectory" in trajectory_data:
-                    inner = trajectory_data["trajectory"]
-                    if isinstance(inner, dict) and "messages" in inner:
-                        messages = inner["messages"]
-                    elif isinstance(inner, list):
-                        messages = inner
-                    else:
-                        messages = None
-                else:
-                    messages = None
-            elif isinstance(trajectory_data, list):
-                messages = trajectory_data
-            else:
-                messages = None
+            messages = self._resolve_messages(compressed_data)
 
             if isinstance(messages, list) and self.llm_serving:
                 chunks = self._split_trajectory(messages)
@@ -192,27 +182,23 @@ class SoftRefinementOperator(OperatorABC):
                     all_prompts.append(self._build_prompt(chunk))
                     mapping.append((idx, c_idx))
 
-        if not all_prompts:
-            # No valid trajectories to refine, just copy or handle as needed
-            for x in records:
-                x[output_key] = x.get(input_trajectory_key)
-            return pd.DataFrame(records)
+        return all_prompts, mapping
 
-        # 2. Batch generate all responses
-        try:
-            responses = self.llm_serving.generate_from_input(
-                user_inputs=all_prompts,
-                system_prompt="You are an expert data scientist specializing in AI agent trajectory refinement.",
-            )
-        except Exception as e:
-            self.logger.error(f"LLM batch generate failed: {e}")
-            for x in records:
-                x[output_key] = x.get(input_trajectory_key)
-            return pd.DataFrame(records)
+    def _resolve_messages(self, trajectory_data: Any) -> Any:
+        """辅助函数：统一解析轨迹数据中的消息列表。"""
+        if isinstance(trajectory_data, dict):
+            if "messages" in trajectory_data:
+                return trajectory_data["messages"]
+            if "trajectory" in trajectory_data:
+                inner = trajectory_data["trajectory"]
+                return inner["messages"] if isinstance(inner, dict) else inner
+        return trajectory_data if isinstance(trajectory_data, list) else None
 
-        # 3. Map responses back to trajectories
-        # Pre-initialize chunk lists for each record
-        traj_chunk_results = [[] for _ in range(len(records))]
+    def _process_responses(
+        self, responses: List[str], mapping: List[tuple[int, int]], num_records: int
+    ) -> List[List[tuple[int, List[Dict]]]]:
+        """2. 将 LLM 的响应映射回对应的记录和分片。"""
+        traj_chunk_results = [[] for _ in range(num_records)]
 
         for (rec_idx, chunk_idx), resp in zip(mapping, responses):
             try:
@@ -224,30 +210,104 @@ class SoftRefinementOperator(OperatorABC):
                 self.logger.warning(
                     f"LLM returned invalid JSON for record {rec_idx} chunk {chunk_idx}."
                 )
+        return traj_chunk_results
 
-        # 4. Merge chunks for each trajectory
+    def _finalize_records(
+        self,
+        records: List[Dict],
+        traj_chunk_results: List[List[tuple[int, List[Dict]]]],
+        input_full_trajectory_key: str,
+        input_compressed_trajectory_key: str,
+        output_full_key: str,
+        output_compressed_key: str,
+    ) -> List[Dict]:
+        """3. 合并分片结果，还原完整和压缩的轨迹。"""
         for idx, x in enumerate(records):
             chunks_for_this_traj = traj_chunk_results[idx]
-            if not chunks_for_this_traj:
-                x[output_key] = []
+
+            full_msgs = self._resolve_messages(x.get(input_full_trajectory_key))
+            comp_msgs = self._resolve_messages(x.get(input_compressed_trajectory_key))
+
+            if not chunks_for_this_traj or full_msgs is None or comp_msgs is None:
+                x[output_full_key] = []
+                x[output_compressed_key] = []
                 continue
 
-            # Sort by chunk index to maintain order before merging
             chunks_for_this_traj.sort(key=lambda item: item[0])
             ordered_chunks = [item[1] for item in chunks_for_this_traj]
-            x[output_key] = self._merge_chunks(ordered_chunks)
 
-        return pd.DataFrame(records)
+            merge_result = self._merge_chunks(ordered_chunks, full_msgs, comp_msgs)
+            x[output_full_key] = merge_result["full"]
+            x[output_compressed_key] = merge_result["compressed"]
+
+        return records
+
+    def run_data_frame(
+        self,
+        df: pd.DataFrame,
+        input_full_trajectory_key: str,
+        input_compressed_trajectory_key: str,
+        output_full_key: str,
+        output_compressed_key: str,
+    ):
+        records = df.to_dict(orient="records")
+
+        # Step 1: Collect
+        all_prompts, mapping = self._collect_chunks(
+            records, input_compressed_trajectory_key
+        )
+
+        if not all_prompts:
+            for x in records:
+                x[output_full_key] = x.get(input_full_trajectory_key)
+                x[output_compressed_key] = x.get(input_compressed_trajectory_key)
+            return pd.DataFrame(records)
+
+        # Step 2: Generate (The only part that depends on external LLM)
+        try:
+            responses = self.llm_serving.generate_from_input(
+                user_inputs=all_prompts,
+                system_prompt="You are an expert data scientist specializing in AI agent trajectory refinement.",
+            )
+        except Exception as e:
+            self.logger.error(f"LLM batch generate failed: {e}")
+            for x in records:
+                x[output_full_key] = x.get(input_full_trajectory_key)
+                x[output_compressed_key] = x.get(input_compressed_trajectory_key)
+            return pd.DataFrame(records)
+
+        # Step 3: Process Responses
+        traj_chunk_results = self._process_responses(responses, mapping, len(records))
+
+        # Step 4: Finalize
+        final_records = self._finalize_records(
+            records,
+            traj_chunk_results,
+            input_full_trajectory_key,
+            input_compressed_trajectory_key,
+            output_full_key,
+            output_compressed_key,
+        )
+
+        return pd.DataFrame(final_records)
 
     def run(
         self,
         storage: DataFlowStorage,
-        input_trajectory_key: str,
-        output_key: str,
+        input_full_trajectory_key: str,
+        input_compressed_trajectory_key: str,
+        output_full_key: str,
+        output_compressed_key: str,
         llm_serving: LLMServingABC,
-    ) -> str:
+    ) -> list[str]:
         self.llm_serving = llm_serving
         df = storage.read("dataframe")
-        refined_df = self.run_data_frame(df, input_trajectory_key, output_key)
+        refined_df = self.run_data_frame(
+            df,
+            input_full_trajectory_key,
+            input_compressed_trajectory_key,
+            output_full_key,
+            output_compressed_key,
+        )
         storage.write(refined_df)
-        return output_key
+        return [output_full_key, output_compressed_key]
