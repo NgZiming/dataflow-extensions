@@ -5,6 +5,9 @@ import pandas as pd
 from typing import Any, List, Dict
 
 import jieba_fast
+
+from tqdm import tqdm
+
 from dataflow import get_logger
 from dataflow.core import OperatorABC, LLMServingABC
 from dataflow.utils.registry import OPERATOR_REGISTRY
@@ -72,7 +75,7 @@ class SoftRefinementOperator(OperatorABC):
 
     def _get_token_count(self, text: str) -> int:
         """使用 jieba_fast 快速估算 token 数量。"""
-        return len(list(jieba_fast.cut(text)))
+        return len(jieba_fast.lcut(text))
 
     def _clean_json_response(self, resp: str) -> str:
         """Simply remove markdown json tags if present."""
@@ -98,7 +101,8 @@ class SoftRefinementOperator(OperatorABC):
 
         # 预计算每条消息的 Token 长度，避免在循环中重复调用分词器
         token_lengths = [
-            self._get_token_count(json.dumps(m, ensure_ascii=False)) for m in messages
+            self._get_token_count(json.dumps(m, ensure_ascii=False))
+            for m in tqdm(messages)
         ]
 
         start_idx = 0
