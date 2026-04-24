@@ -12,7 +12,8 @@ requires-python = ">=3.10"
 dependencies = [
     "ya-dataflow",
     "opencv-python-headless",
-    "mineru_vl_utils"
+    "mineru_vl_utils",
+    "jieba_fast"
 ]
 
 [tool.setuptools]
