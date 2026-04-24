@@ -216,6 +216,7 @@ class HardCleaningOperator(OperatorABC):
             messages = x[input_trajectory_key]["messages"]
             messages = self._clean_trajectory(messages)
             new_d["messages"] = messages
+            new_d["total_steps"] = len(messages)
             new_d["final_output"] = self._desensitize_text(new_d["final_output"])
             x[output_key] = new_d
             rtn.append(x)

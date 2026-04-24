@@ -1,5 +1,7 @@
+import copy
 import json
 import pandas as pd
+
 from typing import Any, List, Dict
 
 import jieba_fast
@@ -87,10 +89,17 @@ class SoftRefinementOperator(OperatorABC):
         return self.prompt_template.format(messages_str=messages_str)
 
     def _split_trajectory(self, messages: List[Dict]) -> List[List[Dict]]:
-        """使用基于 token 计数的滑动窗口将轨迹切分为 Chunk。"""
+        """使用基于 token 计数的滑动窗口将轨迹切分为 Chunk。
+        优化：预计算所有消息的 token 长度以提升性能。
+        """
         chunks = []
         if not messages:
             return chunks
+
+        # 预计算每条消息的 Token 长度，避免在循环中重复调用分词器
+        token_lengths = [
+            self._get_token_count(json.dumps(m, ensure_ascii=False)) for m in messages
+        ]
 
         start_idx = 0
         while start_idx < len(messages):
@@ -98,8 +107,7 @@ class SoftRefinementOperator(OperatorABC):
             current_tokens = 0
 
             for i in range(start_idx, len(messages)):
-                msg_str = json.dumps(messages[i], ensure_ascii=False)
-                msg_tokens = self._get_token_count(msg_str)
+                msg_tokens = token_lengths[i]
 
                 if current_tokens + msg_tokens > self.max_tokens and chunk_messages:
                     break
@@ -117,10 +125,7 @@ class SoftRefinementOperator(OperatorABC):
             overlap_sum = 0
             backtrack_count = 0
             for i in range(end_idx - 1, start_idx - 1, -1):
-                msg_tokens = self._get_token_count(
-                    json.dumps(messages[i], ensure_ascii=False)
-                )
-                overlap_sum += msg_tokens
+                overlap_sum += token_lengths[i]
                 backtrack_count += 1
                 if overlap_sum >= self.overlap_tokens:
                     break
@@ -128,13 +133,7 @@ class SoftRefinementOperator(OperatorABC):
             start_idx = end_idx - backtrack_count
 
             # 安全检查：防止单条消息过大导致死循环
-            if (
-                len(chunk_messages) == 1
-                and self._get_token_count(
-                    json.dumps(messages[start_idx], ensure_ascii=False)
-                )
-                > self.max_tokens
-            ):
+            if len(chunk_messages) == 1 and token_lengths[start_idx] > self.max_tokens:
                 start_idx += 1
 
         return chunks
@@ -257,8 +256,13 @@ class SoftRefinementOperator(OperatorABC):
             full_refined = [msg for msg in full_msgs if msg.get("id") in seen_ids]
             compressed_refined = [msg for msg in comp_msgs if msg.get("id") in seen_ids]
 
-            x[output_full_key] = full_refined
-            x[output_compressed_key] = compressed_refined
+            x[output_full_key] = copy.copy(x[input_full_trajectory_key])
+            x[output_full_key]["message"] = full_refined
+            x[output_full_key]["total_steps"] = len(full_refined)
+
+            x[output_compressed_key] = copy.copy(x[output_compressed_key])
+            x[output_compressed_key]["message"] = compressed_refined
+            x[output_compressed_key]["total_steps"] = len(compressed_refined)
 
         return records
 
