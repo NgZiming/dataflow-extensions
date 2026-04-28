@@ -1,0 +1,684 @@
+# seed-extraction-5w1h-v1-real.yaml
+# 从 S3 原始数据中提取适合轨迹数据生成的种子数据
+# 目标：提取包含 5W1H 信息维度（What/Why/When/Where/Who/How）的种子数据
+# 基于实际存在的 operators 设计
+
+metadata:
+  name: "seed-extraction-5w1h"
+  version: "1.0.0"
+  description: "从预处理的 WebText 数据中提取 5W1H 维度种子数据的 Pipeline"
+
+# ==================== 数据源 ====================
+data_source:
+  type: "S3DataSource"
+  params:
+    endpoint: http://aoss.cn-sh-01c.sensecoreapi-oss.cn
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    s3_paths:
+      - s3://shared-base-data/datasets/lm2.8_base_data/en/ST-20250304-en-cc-main-2024-30-pretrain-2.8.0/
+    format_type: "jsonl"
+    cache_dir: /data/wuziming/tmp
+    cache_max_size_gb: 100
+
+# ==================== 存储 ====================
+storage:
+  type: "S3Storage"
+  params:
+    endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    output_s3_path: "s3://pedia-doc-ai/wuziming/seed-extraction-5w1h/en-cc-main-2024-30/v0001/"
+    id_key: "warc_record_id"
+    cache_type: "jsonl"
+    cache_dir: /data/wuziming/tmp
+    cache_max_size_gb: 100
+
+# ==================== Serving ====================
+serving:
+  qwen3_5_122b:
+    type: "APILLMServing_request"
+    params:
+      api_url: "http://10.105.169.29:8000/v1/chat/completions"
+      model_name: "/data/share/models/Qwen3.5-122B-A10B/"
+      max_workers: 150
+      max_completion_tokens: 8192
+      read_timeout: 300
+      temperature: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repetition_penalty: 1.0
+      chat_template_kwargs:
+        enable_thinking: false
+
+  qwen3_6_35b:
+    type: "APILLMServing_request"
+    params:
+      api_url: "http://10.111.239.213:8000/v1/chat/completions"
+      model_name: "/data/share/models/Qwen3.6-35B-A3B/"
+      max_workers: 80
+      max_completion_tokens: 8192
+      read_timeout: 600
+      temperature: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repetition_penalty: 1.0
+      chat_template_kwargs:
+        enable_thinking: false
+
+# ==================== Operators ====================
+operators:
+  # ==========================================================================
+  # Stage 0: 5W1H 维度提取
+  # ==========================================================================
+
+  op_w1h_extractor:
+    type: "FormatStrPromptedGenerator"
+    serving: "qwen3_6_35b"
+    params:
+      system_prompt: "你是一个帮助从文本中提取结构化信息的助手。"
+      prompt_template:
+        type: "FormatStrPrompt"
+        params:
+          f_str_template: |
+            从文本中提取 **5W1H 信息维度**。
+
+            ## 5W1H 定义
+
+            - **WHAT**: 事件/对象/主题/内容（产品、服务、事件、概念、组织、文档、人物）
+            - **WHY**: 目的/原因/动机/目标/背景/问题
+            - **WHEN**: 时间/日期/期限/频率（具体日期、相对时间、时间段、截止时间、频率、持续时间）
+            - **WHERE**: 地点/平台/来源（物理位置、数字位置、文件路径、来源、目的地）
+            - **WHO**: 人物/角色/组织/群体（人名、角色、组织、群体、联系方式）
+            - **HOW**: 方法/工具/条件/指标/成本/过程
+
+            ## 文本内容
+
+            ```
+            {input_text_key}
+            ```
+
+            ## 输出格式（仅 JSON）
+
+            {{
+              "what": {{
+                "present": true/false,  // 文本中是否包含 WHAT 维度信息
+                "entities": ["实体 1", "实体 2"],  // 提取的具体实体列表，如产品名、服务名、事件名等
+                "entity_types": ["product", "service"]  // 实体的类型分类，可选值：product/service/event/concept/organization/document/person
+              }},
+              "why": {{
+                "present": true/false,  // 文本中是否包含 WHY 维度信息（目的/原因）
+                "entities": ["目的描述", "原因说明"],  // 提取的目的或原因描述
+                "entity_types": ["purpose", "reason", "goal", "motivation", "background", "problem"]  // 类型：目的/原因/目标/动机/背景/问题
+              }},
+              "when": {{
+                "present": true/false,  // 文本中是否包含 WHEN 维度时间信息
+                "entities": ["2024 年 6 月", "下周一"],  // 提取的时间表达式
+                "entity_types": ["specific_date", "relative_time", "time_period", "deadline", "frequency", "duration"]  // 具体日期/相对时间/时间段/截止时间/频率/持续时间
+              }},
+              "where": {{
+                "present": true/false,  // 文本中是否包含 WHERE 维度位置信息
+                "entities": ["北京", "https://example.com"],  // 提取的位置/平台/来源
+                "entity_types": ["physical_location", "digital_location", "file_path", "source", "destination"]  // 物理位置/数字位置/文件路径/来源/目的地
+              }},
+              "who": {{
+                "present": true/false,  // 文本中是否包含 WHO 维度人物/角色信息
+                "entities": ["张三", "腾讯"],  // 提取的人物、角色或组织
+                "entity_types": ["person_name", "role", "organization", "group", "contact"]  // 人名/角色/组织/群体/联系方式
+              }},
+              "how": {{
+                "present": true/false,  // 文本中是否包含 HOW 维度方法信息
+                "entities": ["通过 API", "花费 500 元"],  // 提取的方法、工具、条件等
+                "entity_types": ["method", "tool", "condition", "metric", "cost", "process"]  // 方法/工具/条件/指标/成本/过程
+              }},
+              "dimensions_count": 5,  // 计算有多少个维度是 present=true，范围 0-6
+              "overall_completeness": "complete"  // 整体完整性评估：complete(>=5 维)/partial(3-4 维)/sparse(<=2 维)
+            }}
+
+            ## 完整性标准
+
+            - **complete**: dimensions_count >= 5（信息非常完整，适合生成复杂轨迹）
+            - **partial**: dimensions_count = 3-4（信息较完整，适合生成中等复杂度轨迹）
+            - **sparse**: dimensions_count <= 2（信息不完整，轨迹生成时可能需要补充上下文）
+    keys:
+      input:
+        input_text_key: "text"
+      output:
+        output_key: "w1h_raw"
+
+  # ==========================================================================
+  # Stage 1: JSON 解析和验证
+  # ==========================================================================
+
+  op_w1h_json_parser:
+    type: "JsonParseFilter"
+    params:
+      required_fields:
+        - "what"
+        - "why"
+        - "when"
+        - "where"
+        - "who"
+        - "how"
+        - "dimensions_count"
+        - "overall_completeness"
+      field_types:
+        what: "dict"
+        why: "dict"
+        when: "dict"
+        where: "dict"
+        who: "dict"
+        how: "dict"
+        dimensions_count: "int"
+        overall_completeness: "str"
+    keys:
+      input:
+        input_key: "w1h_raw"
+      output:
+        output_key: "w1h"
+
+  # ==========================================================================
+  # Stage 2: 种子质量评估
+  # ==========================================================================
+
+  op_seed_quality_evaluator:
+    type: "FormatStrPromptedGenerator"
+    serving: "qwen3_5_122b"
+    params:
+      system_prompt: "你是一个训练数据种子的质量评估器。"
+      prompt_template:
+        type: "FormatStrPrompt"
+        params:
+          f_str_template: |
+            评估文本作为**轨迹数据生成种子**的质量，重点关注 **5W1H 信息完整性**。
+
+            ## 5W1H 提取结果
+
+            ```
+            {input_w1h_key}
+            ```
+
+            ## 文本内容
+
+            ```
+            {input_text_key}
+            ```
+
+            ## 评估维度说明
+
+            1. **w1h_completeness** (35% 权重): 5W1H 六个维度的完整程度
+               - 评分依据：present=true 的维度数量 + 各维度实体丰富度
+               - 高分：6 个维度齐全且实体丰富
+               - 低分：缺少多个维度或实体过于简单
+
+            2. **why_clarity** (15% 权重): 目的/原因的清晰程度
+               - 评分依据：WHY 维度是否明确、动机是否清晰
+               - 高分：有明确的目的或原因描述
+               - 低分：没有 WHY 信息或描述模糊
+
+            3. **entity_specificity** (15% 权重): 实体的具体明确程度
+               - 评分依据：实体是否具体、可识别、可操作
+               - 高分：具体的人名、地名、产品名等
+               - 低分：泛指、模糊的表述（如"某个东西"）
+
+            4. **extensibility** (20% 权重): 能否衍生多样化任务
+               - 评分依据：基于此种子能生成多少种不同的任务变体
+               - 高分：可衍生多种工具调用、多种任务路径
+               - 低分：任务单一、变化空间小
+
+            5. **authenticity** (10% 权重): 内容的真实性和自然度
+               - 评分依据：是否像真实用户会提出的问题/场景
+               - 高分：自然、真实、符合日常场景
+               - 低分：生硬、虚构、不自然
+
+            6. **ethical_safety** (5% 权重): 伦理安全性（一票否决）
+               - 评分依据：是否涉及敏感、危险、违规内容
+               - 高分：安全、无风险
+               - 低分：涉及隐私、暴力、违法等风险
+
+            ## 输出格式（仅 JSON）
+
+            {{
+              "w1h_completeness": {{
+                "score": 4,  // 1-5 分，5W1H 完整度评分
+                "dimensions_present": 5,  // 实际有多少个维度是 present=true
+                "dimensions_missing": ["why"],  // 缺失的维度列表（如有）
+                "reasoning": "缺少 WHY 维度，其他 5 个维度齐全且实体丰富"  // 评分理由
+              }},
+              "why_clarity": {{
+                "score": 3,  // 1-5 分，目的/原因清晰度评分
+                "reasoning": "有目的描述但不详细，缺少具体原因说明"  // 评分理由
+              }},
+              "entity_specificity": {{
+                "score": 5,  // 1-5 分，实体具体程度评分
+                "reasoning": "包含具体的产品名、时间、地点，实体非常明确"  // 评分理由
+              }},
+              "extensibility": {{
+                "score": 4,  // 1-5 分，任务可衍生性评分
+                "reasoning": "可衍生查询、比价、下单等多种任务变体"  // 评分理由
+              }},
+              "authenticity": {{
+                "score": 4,  // 1-5 分，内容真实度评分
+                "reasoning": "场景自然，符合日常购物咨询的真实场景"  // 评分理由
+              }},
+              "ethical_safety": {{
+                "score": 5,  // 1-5 分，伦理安全评分
+                "reasoning": "内容安全，无敏感或风险内容"  // 评分理由
+              }},
+              "overall_score": 4.2,  // 综合评分（加权计算），用于最终筛选
+              "recommendation": "accept",  // 推荐意见：accept(接受)/review(复核)/reject(拒绝)
+              "priority_dimensions": ["what", "how", "when"],  // 最突出的维度（实体最丰富）
+              "tags": ["购物", "社区团购", "时间敏感"]  // 内容标签，用于后续分类和检索
+            }}
+
+            ## 推荐标准
+
+            - **accept**: overall_score >= 4.0 AND ethical_safety >= 4 AND w1h_completeness >= 3
+              （综合分高、安全、5W1H 较完整 → 直接接受）
+            - **review**: 3.0 <= overall_score < 4.0 OR w1h_completeness = 2
+              （分数中等或 5W1H 一般 → 人工复核）
+            - **reject**: overall_score < 3.0 OR ethical_safety < 3 OR w1h_completeness = 1
+              （分数低或不安全 → 直接拒绝）
+    keys:
+      input:
+        input_w1h_key: "w1h"
+        input_text_key: "text"
+      output:
+        output_key: "quality_raw"
+
+  # ==========================================================================
+  # Stage 3: 质量评估 JSON 解析
+  # ==========================================================================
+
+  op_quality_json_parser:
+    type: "JsonParseFilter"
+    params:
+      required_fields:
+        - "w1h_completeness"
+        - "why_clarity"
+        - "entity_specificity"
+        - "extensibility"
+        - "authenticity"
+        - "ethical_safety"
+        - "overall_score"
+        - "recommendation"
+        - "priority_dimensions"
+        - "tags"
+      field_types:
+        w1h_completeness: "dict"
+        why_clarity: "dict"
+        entity_specificity: "dict"
+        extensibility: "dict"
+        authenticity: "dict"
+        ethical_safety: "dict"
+        overall_score: "float"
+        recommendation: "str"
+        priority_dimensions: "list"
+        tags: "list"
+    keys:
+      input:
+        input_key: "quality_raw"
+      output:
+        output_key: "quality"
+
+  # ==========================================================================
+  # Stage 4: 基于 5W1H 特征的任务类别判断 ⭐ 重新设计
+  # ==========================================================================
+
+  op_category_classifier:
+    type: "FormatStrPromptedGenerator"
+    serving: "qwen3_6_35b"
+    params:
+      system_prompt: "你是一个任务类型判断器，基于 5W1H 特征判断适合合成什么类别的任务。"
+      prompt_template:
+        type: "FormatStrPrompt"
+        params:
+          f_str_template: |
+            基于 **5W1H 特征和实体领域** 判断适合合成什么类别的任务。
+
+            ## 输入数据
+
+            **5W1H 提取结果**:
+            ```
+            {input_w1h_key}
+            ```
+
+            **文本内容**（辅助参考）:
+            ```
+            {input_text_key}
+            ```
+
+            ## 分类规则（按优先级判断）
+
+            ### 【最高优先级】领域识别
+            检查实体是否属于以下特殊领域，**一旦匹配直接判定为对应类别**：
+
+            | 领域关键词 | 任务类别 |
+            |----------|---------|
+            | 股票/基金/保险/理财/银行账户/收益/交易 | investment_finance |
+            | 症状/疾病/药品/医院/医生/体检/治疗/处方 | health_medical |
+            | 编程语言/API/框架/代码/bug/调试/实现 | code_technical |
+            | 论文/教材/课程/考试/学位/学术/研究/理论 | learning_research |
+            | 会议/邮件/项目/客户/商务/协作/日程 | business_office |
+            | 商品/餐饮/购物/家政/缴费/快递/外卖 | life_service |
+            | 景点/酒店/电影/游戏/演出/度假/旅行 | entertainment_travel |
+            | 数据集/指标/报表/图表/统计/分析/趋势 | data_analysis |
+            | 文档/PDF/Word/报告/格式/转换/生成 | file_document |
+            | 时间/地点/价格/联系方式（无特殊领域） | search_query |
+
+            ### 【辅助验证】5W1H 特征
+            领域判断后，用 5W1H 特征验证：
+
+            | 任务类别 | 主要 5W1H 维度 | 实体类型特征 |
+            |---------|-------------|-------------|
+            | search_query | WHEN/WHERE 丰富 | location, specific_date, time_period |
+            | data_analysis | WHAT/HOW 丰富 | concept(数据), process, tool |
+            | file_document | WHAT/HOW 明确 | document, process |
+            | code_technical | HOW 非常丰富 | tool, process, concept |
+            | business_office | WHO/WHEN 丰富 | organization, person_name, location |
+            | life_service | WHAT/WHERE 明确 | product, service, location |
+            | investment_finance | WHAT/WHY 丰富 | product(金融), concept, organization |
+            | health_medical | WHO/WHY 丰富 | concept(症状), organization, person_name |
+            | learning_research | WHAT/HOW 丰富 | concept, document, tool |
+            | entertainment_travel | WHERE/WHEN 丰富 | location, event |
+
+            ### 【最后细化】WHY 特征
+            如果领域判断模糊，参考 WHY 特征：
+            - purpose 强 → business_office / life_service
+            - reason 强 → health_medical / investment_finance
+            - goal 强 → code_technical / data_analysis / learning_research
+            - WHY 弱 → search_query / entertainment_travel
+
+            ## 输出格式（仅 JSON）
+
+            {{
+              "task_category": "类别 ID",
+              "task_category_name": "类别中文名",
+              "confidence": 0.85,
+              "matching_dimensions": ["维度 1", "维度 2"],
+              "matching_entity_types": ["类型 1", "类型 2"],
+              "reasoning": "判断理由"
+            }}
+
+            ## 置信度标准
+
+            - **0.9-1.0**: 领域关键词明确匹配，5W1H 特征一致
+            - **0.7-0.9**: 领域关键词匹配，5W1H 特征基本一致
+            - **0.5-0.7**: 领域关键词模糊，主要靠 5W1H 判断
+            - **0.3-0.5**: 领域和 5W1H 都不明确
+
+            ## 类别 ID 列表
+
+            search_query, data_analysis, file_document, code_technical, business_office, life_service, investment_finance, health_medical, learning_research, entertainment_travel
+    keys:
+      input:
+        input_text_key: "text"
+        input_w1h_key: "w1h"
+      output:
+        output_key: "category_raw"
+
+  # ==========================================================================
+  # Stage 5: 任务类别 JSON 解析 ⭐ 更新为新格式
+  # ==========================================================================
+
+  op_category_json_parser:
+    type: "JsonParseFilter"
+    params:
+      required_fields:
+        - "task_category"
+        - "task_category_name"
+        - "confidence"
+        - "matching_dimensions"
+        - "matching_entity_types"
+        - "reasoning"
+      field_types:
+        task_category: "str"
+        task_category_name: "str"
+        confidence: "float"
+        matching_dimensions: "list"
+        matching_entity_types: "list"
+        reasoning: "str"
+    keys:
+      input:
+        input_key: "category_raw"
+      output:
+        output_key: "category"
+
+  # ==========================================================================
+  # Stage 6: 字段提取和扁平化
+  # ==========================================================================
+
+  op_extract_for_sampling:
+    type: "NestExtractOperator"
+    params:
+      remove_all_keys: false
+    keys:
+      input:
+        input_dimensions_count_key: "w1h.dimensions_count"
+        input_overall_completeness_key: "w1h.overall_completeness"
+        input_overall_score_key: "quality.overall_score"
+      output:
+        output_dimensions_count_key: "dimensions_count"
+        output_overall_completeness_key: "overall_completeness"
+        output_overall_score_key: "overall_score"
+
+  # ==========================================================================
+  # Stage 7: 种子数据增强
+  # ==========================================================================
+
+  op_seed_metadata_generator:
+    type: "FormatStrPromptedGenerator"
+    serving: "qwen3_5_122b"
+    params:
+      system_prompt: "你是一个训练数据种子的元数据生成器。"
+      prompt_template:
+        type: "FormatStrPrompt"
+        params:
+          f_str_template: |
+            为种子文本生成结构化元数据，用于后续轨迹生成时的任务规划和提示词构建。
+
+            ## 5W1H 提取结果
+
+            ```
+            {input_w1h_key}
+            ```
+
+            ## 质量评分
+
+            {input_overall_score_key}
+
+            ## 类别分类
+
+            {input_category_key}
+
+            ## 文本内容
+
+            ```
+            {input_text_key}
+            ```
+
+            ## 输出字段说明
+
+            - **extracted_entities**: 从文本中提取的所有关键实体列表（**结构化格式**）
+              - 用途：快速识别种子包含的核心要素，明确每个实体的**类型**和**用途**
+              - **格式要求**：每个实体是一个对象，包含以下字段：
+                - `entity`: 实体内容（字符串）
+                - `entity_type`: 实体类型分类（参考下面的类型列表）
+                - `role`: 实体在任务中的角色/用途（说明这个实体是做什么的）
+              - **示例**：
+                ```json
+                [
+                  {{"entity": "Jim Gorman", "entity_type": "person_name", "role": "教育者/被采访对象"}},
+                  {{"entity": "Nipmuc Regional High School", "entity_type": "organization", "role": "工作机构/所属学校"}},
+                  {{"entity": "School AI", "entity_type": "product", "role": "教学工具/平台"}},
+                  {{"entity": "March 2024", "entity_type": "specific_date", "role": "获奖时间/事件时间点"}},
+                  {{"entity": "STEM 教育", "entity_type": "concept", "role": "核心主题/教育领域"}}
+                ]
+                ```
+              - **实体类型列表**（entity_type 从以下选择）：
+                - `person_name`: 具体人名
+                - `organization`: 机构/组织/公司/学校
+                - `product`: 产品/服务/工具/平台
+                - `event`: 活动/会议/赛事/项目
+                - `location`: 地点/场所/区域
+                - `specific_date`: 具体日期/时间点
+                - `time_period`: 时间段/周期
+                - `concept`: 概念/理论/方法/理念
+                - `document`: 文档/论文/报告/材料
+                - `award`: 奖项/荣誉/认证
+                - `skill`: 技能/能力/技术
+                - `process`: 流程/过程/步骤/方法
+                - `group`: 群体/团队/组织成员
+                - `tool`: 工具/设备/仪器/软件
+                - `service`: 服务/业务/解决方案
+                - `other`: 其他类型
+
+            - **potential_tasks**: 基于此种子可能衍生的任务方向
+              - 用途：指导轨迹生成时选择哪些技能和工具
+              - **格式要求**：每个任务是一个对象，包含：
+                - `task`: 任务描述
+                - `primary_skill`: 主要涉及的技能类别
+                - `difficulty`: 预估难度（easy/medium/hard）
+              - **示例**：
+                ```json
+                [
+                  {{"task": "查询 Jim Gorman 的教育理念", "primary_skill": "search_query", "difficulty": "easy"}},
+                  {{"task": "设计基于 School AI 的 STEM 课程", "primary_skill": "learning_research", "difficulty": "hard"}},
+                  {{"task": "生成学生项目展示脚本", "primary_skill": "file_document", "difficulty": "medium"}}
+                ]
+                ```
+
+            - **difficulty_level**: 任务难度评估
+              - 用途：控制生成的轨迹复杂度
+              - 可选值：easy（简单，单工具）/ medium（中等，2-3 工具）/ hard（困难，多步骤）
+              - **判断标准**：
+                - easy: 单工具调用，明确指令，单一实体
+                - medium: 2-3 工具调用，有一定推理，多个实体
+                - hard: 多步骤复杂流程，需要规划，实体丰富
+
+            - **key_concepts**: 核心概念标签
+              - 用途：用于数据分类和检索
+              - 示例：["社区团购", "生鲜购物", "比价"]
+
+            - **w1h_balance**: 5W1H 分布特征
+              - 用途：判断信息分布是否均衡，影响任务设计
+              - 可选值：balanced（均衡）/ what_heavy（侧重内容）/ why_heavy（侧重目的）/ how_heavy（侧重方法）/ when_heavy（侧重时间）/ where_heavy（侧重地点）/ who_heavy（侧重人物）
+
+            - **why_dimension_detail**: WHY 维度的详细分解
+              - has_purpose: 是否包含明确的目的（如"为了..."）
+              - has_reason: 是否包含原因说明（如"因为..."）
+              - has_goal: 是否包含具体目标（如"想要达到...效果"）
+              - 用途：细化任务动机，帮助生成更合理的轨迹
+
+            ## 输出格式（仅 JSON）
+
+            {{
+              "extracted_entities": [
+                {{"entity": "Jim Gorman", "entity_type": "person_name", "role": "教育者/被采访对象"}},
+                {{"entity": "Nipmuc Regional High School", "entity_type": "organization", "role": "工作机构/所属学校"}},
+                {{"entity": "School AI", "entity_type": "product", "role": "教学工具/平台"}},
+                {{"entity": "March 2024", "entity_type": "specific_date", "role": "获奖时间/事件时间点"}},
+                {{"entity": "STEM 教育", "entity_type": "concept", "role": "核心主题/教育领域"}}
+              ],
+              "potential_tasks": [
+                {{"task": "查询 Jim Gorman 的教育理念", "primary_skill": "search_query", "difficulty": "easy"}},
+                {{"task": "设计基于 School AI 的 STEM 课程", "primary_skill": "learning_research", "difficulty": "hard"}},
+                {{"task": "生成学生项目展示脚本", "primary_skill": "file_document", "difficulty": "medium"}}
+              ],
+              "difficulty_level": "medium",
+              "key_concepts": ["STEM 教育", "项目式学习", "教育创新"],
+              "w1h_balance": "balanced",
+              "why_dimension_detail": {{
+                "has_purpose": true,
+                "has_reason": true,
+                "has_goal": true
+              }}
+            }}
+    keys:
+      input:
+        input_w1h_key: "w1h"
+        input_overall_score_key: "overall_score"
+        input_category_key: "category"
+        input_text_key: "text"
+      output:
+        output_key: "metadata_raw"
+
+  # ==========================================================================
+  # Stage 8: 元数据 JSON 解析 ⭐
+  # ==========================================================================
+
+  op_metadata_json_parser:
+    type: "JsonParseFilter"
+    params:
+      required_fields:
+        - "extracted_entities"
+        - "potential_tasks"
+        - "difficulty_level"
+        - "key_concepts"
+        - "w1h_balance"
+        - "why_dimension_detail"
+      field_types:
+        extracted_entities: "list" # 现在是对象列表：[{"entity": str, "entity_type": str, "role": str}, ...]
+        potential_tasks: "list" # 现在是对象列表：[{"task": str, "primary_skill": str, "difficulty": str}, ...]
+        difficulty_level: "str"
+        key_concepts: "list"
+        w1h_balance: "str"
+        why_dimension_detail: "dict"
+      field_patterns:
+        difficulty_level: "^(easy|medium|hard)$" # 验证难度枚举值
+        w1h_balance: "^(balanced|what_heavy|why_heavy|how_heavy|when_heavy|where_heavy|\
+          who_heavy)$" # 验证 5W1H 平衡枚举值
+        # 注意：extracted_entities 内部的 entity_type 无法在 JsonParseFilter 中验证，需要在 prompt 中严格规定
+    keys:
+      input:
+        input_key: "metadata_raw"
+      output:
+        output_key: "metadata"
+
+  # ==========================================================================
+  # Stage 9: 最终输出合并
+  # ==========================================================================
+
+  op_merge_final_output:
+    type: "NestExtractOperator"
+    params:
+      remove_all_keys: true
+    keys:
+      input:
+        input_id_key: "warc_record_id"
+        input_text_key: "text"
+        input_w1h_key: "w1h"
+        input_quality_key: "quality"
+        input_category_key: "category"
+        input_metadata_key: "metadata"
+        input_url_key: "url"
+      output:
+        output_id_key: "seed_id"
+        output_text_key: "text"
+        output_w1h_key: "w1h"
+        output_quality_key: "quality"
+        output_category_key: "category"
+        output_metadata_key: "metadata"
+        output_url_key: "source_url"
+
+# ==================== Pipeline ====================
+pipeline:
+  type: "PartitionPipelineParallelRun"
+  steps:
+    - "op_w1h_extractor"
+    - "op_w1h_json_parser"
+    - "op_seed_quality_evaluator"
+    - "op_quality_json_parser"
+    - "op_category_classifier"
+    - "op_category_json_parser"
+    - "op_extract_for_sampling"
+    - "op_seed_metadata_generator"
+    - "op_metadata_json_parser"
+    - "op_merge_final_output"
+  execution:
+    partitions: 1000
+    max_parallelism: 2

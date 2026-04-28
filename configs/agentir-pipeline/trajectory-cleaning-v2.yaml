@@ -1,0 +1,460 @@
+# trajectory-cleaning-v2.yaml
+# 两阶段轨迹清洗与审计流水线
+# v2 改进：AgentIR 对齐 - 逻辑骨架提取 + 推理密度测量
+# - op_logic_skeleton_extractor: 将轨迹转换为 Observation→Hypothesis→Action→Result 结构（Capability G）
+# - op_quality_audit: 新增 reasoning_quality 和 agentir_alignment 评估维度（Capability H）
+# - op_merge_outputs: 输出包含 logic_skeleton 和 quality_scores 的完整训练数据
+#
+# 核心目标：精炼轨迹，提取逻辑骨架，转换为 Agent 训练格式
+
+metadata:
+  name: "trajectory-cleaning-v2"
+  version: "2.0.0"
+  description: "两阶段轨迹清洗流水线 (v2: AgentIR 对齐 - 逻辑骨架提取 + 推理密度测量)"
+  changes_from_v1:
+    - "新增 op_logic_skeleton_extractor: 提取 Observation→Hypothesis→Action→Result 逻辑骨架"
+    - "op_quality_audit: 新增 reasoning_quality 和 agentir_alignment 评估维度"
+    - "新增 op_quality_filter: 根据推理密度和 AgentIR 对齐度过滤低质量轨迹"
+    - "AgentIR 对齐：输出高质量 Agent 训练数据"
+
+# ==================== 数据源 ====================
+data_source:
+  type: "S3DataSource"
+  params:
+    endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    s3_paths:
+      - s3://pedia-doc-ai/wuziming/seed-trajectory-execution/test/v0002/step_00000007/
+    format_type: "jsonl"
+    cache_dir: /data/wuziming/tmp
+    cache_max_size_gb: 300
+
+# ==================== 存储 ====================
+storage:
+  type: "S3Storage"
+  params:
+    endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-cleaning/test/v0007/
+    id_key: "warc_record_id"
+    cache_type: "jsonl"
+    cache_dir: /data/wuziming/tmp
+    cache_max_size_gb: 300
+
+# ==================== Serving ====================
+serving:
+  qwen3_5_122b:
+    type: "APILLMServing_request"
+    params:
+      api_url: "http://10.105.169.29:8000/v1/chat/completions"
+      model_name: "/data/share/models/Qwen3.5-122B-A10B/"
+      max_workers: 150
+      max_completion_tokens: 8192
+      read_timeout: 300
+      temperature: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repetition_penalty: 1.0
+      chat_template_kwargs:
+        enable_thinking: false
+
+# ==================== Operators ====================
+operators:
+  # --------------------------------------------------------------------------
+  # Stage 1: 确定性清洗 (Hard Cleaning)
+  # --------------------------------------------------------------------------
+  op_hard_cleaning:
+    type: HardCleaningOperator
+    params:
+      # 默认参数已在代码中定义，此处可覆盖
+      {}
+    keys:
+      input:
+        input_trajectory_key: "trajectory"
+      output:
+        output_key: "hard_cleaned_trajectory"
+
+  # --------------------------------------------------------------------------
+  # Stage 1.5: 内容压缩 (Content Compression)
+  # --------------------------------------------------------------------------
+  op_content_compression:
+    type: TrajectoryContentCompressor
+    params:
+      max_content_len: 3000
+      keep_len: 500
+    keys:
+      input:
+        input_trajectory_key: "hard_cleaned_trajectory"
+      output:
+        output_key: "compressed_trajectory"
+
+  # --------------------------------------------------------------------------
+  # Stage 2: 语义精炼 (Soft Refinement)
+  # --------------------------------------------------------------------------
+  op_soft_refinement:
+    type: SoftRefinementOperator
+    serving: qwen3_5_122b
+    params:
+      max_tokens: 10000
+      overlap_tokens: 2000
+      system_prompt: "你是一个专注于 AI Agent 轨迹精炼的数据科学家。你的任务是精炼一段对话轨迹，通过删除冗余或低价值的轮次来提升数据质量。"
+      prompt_template: |
+        你正在处理一段对话轨迹的**压缩分片 (Compressed Fragment)**。
+
+        **请注意**：为了适配上下文长度，输入内容已进行了初步的 Token 级压缩。这意味着部分非关键的描述细节已被简化，但所有关键的工具调用、执行结果及核心逻辑链条均已完整保留。
+
+        你的任务是进行**语义层面的精炼**。请不要返回完整的消息内容，而应输出一个**决策映射表 (Decision Map)**，告知哪些消息 ID 需要保留，哪些需要剔除。
+
+        ### 目标:
+        1. **识别并剔除表演性叙述 [PERFORM]**: 删除包含填充词、AI 习惯性废话（例如："让我先检查..."、"既然我已经..."）或不增加逻辑价值的无意义自我确认。
+        2. **识别并剔除无效失败螺旋 [SPIRAL]**: 识别并删除 Agent 在没有改变策略或获得新信息的情况下，反复尝试同一错误操作的序列。
+        3. **识别并剔除语义冗余 [REDUNDANT]**: 删除重复信息或没有新逻辑价值的轮次。
+        4. **严格保留核心逻辑**: 确保所有关键的工具调用、成功的执行结果以及最终的推理链条被严格保留。
+        5. **特别注意保留推理轨迹**: 保留 Agent 表达"我发现 X，因此我推断 Y，接下来我将 Z"的推理轮次，这对训练 Agent 至关重要。
+
+        ### 输出格式 (严格 JSON):
+        仅返回一个包含两个键的 JSON 对象：
+        - `keep`: 一个列表，包含所有必须保留的消息 ID。
+        - `drop`: 一个字典，键为剔除的消息 ID，值为简短的剔除理由（使用 [PERFORM], [SPIRAL], [REDUNDANT] 标签）。
+
+        示例:
+        {{
+          "keep": ["m1", "m4"],
+          "drop": {{"m2": "[PERFORM] 填充词", "m3": "[SPIRAL] 重复失败"}}
+        }}
+
+        ### 约束:
+        - **严禁输出消息原始内容**。
+        - 不要添加任何解释或前导词。仅返回 JSON 对象。
+
+        ### 待精炼的轨迹分片:
+        {messages_str}
+    keys:
+      input:
+        input_full_trajectory_key: "hard_cleaned_trajectory"
+        input_compressed_trajectory_key: "compressed_trajectory"
+      output:
+        output_full_key: "soft_refined_full"
+        output_compressed_key: "soft_refined_compressed"
+
+  # --------------------------------------------------------------------------
+  # Stage 2.5: 逻辑骨架提取 (Logical Skeleton Extraction) - Capability G
+  # --------------------------------------------------------------------------
+  op_logic_skeleton_extractor:
+    type: FormatStrPromptedGenerator
+    serving: qwen3_5_122b
+    params:
+      system_prompt: "你是一个逻辑骨架提取专家，负责将对话轨迹转换为结构化的推理图。"
+      prompt_template: |
+        ## 任务
+        分析精炼后的轨迹，提取每个 milestone 阶段的逻辑骨架。
+
+        ## 输入
+        - 精炼轨迹：{refined_trajectory}
+        - 检索点标注：{retrieval_points_annotation}（来自执行阶段）
+        - 预期 milestones: {milestones}
+
+        ## 提取规则
+        对于每个 milestone 阶段，提取一个或多个推理循环（reasoning cycles）：
+
+        每个推理循环包含：
+        1. **Observation**: 从先前检索/执行中获得的具体发现
+        2. **Hypothesis**: 基于观察形成的假设或推断
+        3. **Action**: 为验证假设采取的检索/执行行动
+        4. **Result**: 行动的结果（验证成功/失败/部分成功）
+        5. **Refinement**: 结果如何更新推理状态，导向下一个循环
+
+        ## 输出格式
+        {{
+          "logic_skeleton": [
+            {{
+              "milestone_stage": 2,
+              "cycles": [
+                {{
+                  "cycle_id": "stage2_cycle1",
+                  "observation": "在 Stage 1 发现 composer X 获得了 2012 年 Grammy",
+                  "hypothesis": "Composer X 可能在 2010 年代在小型工作室创作过 progressive house 音乐",
+                  "action": "搜索 'composer X progressive house 2010s backroom studio'",
+                  "result": "找到专辑 Y，由 X 创作，类型为 progressive house，录制于 2013 年",
+                  "result_validation": "hypothesis_partially_confirmed",
+                  "refinement": "假设部分确认，现在需要验证录音地点是否为 backroom studio"
+                }},
+                {{
+                  "cycle_id": "stage2_cycle2",
+                  "observation": "专辑 Y 的录制地点信息不明确",
+                  "hypothesis": "可能需要查找 X 的访谈或传记来获取录音地点信息",
+                  "action": "搜索 'composer X interview 2013 recording location'",
+                  "result": "找到访谈，X 提到'那段时间我大部分时间都在家里的地下室工作室录音'",
+                  "result_validation": "hypothesis_confirmed",
+                  "refinement": "假设确认，'backroom studio'对应'home basement studio'，可以进入 Stage 3"
+                }}
+              ]
+            }}
+          ],
+          "skeleton_statistics": {{
+            "total_cycles": 5,
+            "avg_cycles_per_milestone": 1.7,
+            "confirmation_rate": 0.8,  // 假设被确认的比例
+            "course_correction_count": 1  // 发生方向调整的次数
+          }}
+        }}
+    keys:
+      input:
+        input_refined_trajectory_key: "soft_refined_full"
+        input_retrieval_points_key: "retrieval_points_annotation"
+        input_milestones_key: "task.milestones"
+        input_trajectory_id_key: "warc_record_id"
+      output:
+        output_key: "logic_skeleton"
+
+  # --------------------------------------------------------------------------
+  # Stage 3: 质量审计 (Quality Audit) - Capability H
+  # --------------------------------------------------------------------------
+  op_quality_audit:
+    type: FormatStrPromptedGenerator
+    serving: qwen3_5_122b
+    params:
+      prompt_template:
+        type: FormatStrPrompt
+        params:
+          f_str_template: |
+            ## 任务
+            对精炼后的技能使用对话进行**综合质量审计与响应评估**。
+
+            ## 目标
+            分析提供的轨迹，从两个核心维度进行评估：
+
+            ### 1. 精炼正确性审计 (Refinement Audit) - 判定是否可用于训练
+            重点检查语义精炼过程是否导致了逻辑受损：
+            - **逻辑连贯性 (Coherence)**: 检查是否存在不合理的跳跃。例如：出现了某个工具的执行结果，但之前对应的工具调用被删除了。
+            - **关键步骤保留**: 是否误删了达成目标所必须的中间步骤或关键推理。
+            - **可执行性 (Executability)**: 如果按照此精炼轨迹重新执行，是否仍能得出相同结果。
+
+            ### 2. 响应质量评估 (Quality Evaluation) - 评估最终质量
+            - **完整性 (Completeness)**: 是否完全满足用户目标，交付可用结果。
+            - **简洁性 (Conciseness)**: 是否避免冗余步骤，路径高效。
+            - **技能调用准确性 (Skill Accuracy)**: 是否正确使用了指定的 target_skills，顺序和参数是否正确。
+            - **规范性 (Norm Compliance)**: 是否遵守了 skill 文档中的使用规范。
+
+            ### 3. 推理质量评估 (Reasoning Quality) - AgentIR 新增维度
+            - **推理密度 (Reasoning Density)**: 包含清晰推理的轮次 / 总轮次
+            - **模式多样性 (Pattern Diversity)**: 出现的推理模式数量（4 种模式：initial_exploration/gap_identification/hypothesis_testing/course_correction）
+            - **假设确认率 (Hypothesis Confirmation Rate)**: 假设被验证成功的比例
+            - **方向调整次数 (Course Correction Count)**: 发生方向调整的次数
+
+            ### 4. AgentIR 对齐度评估 (AgentIR Alignment) - AgentIR 新增维度
+            - **检索点提取数 (Retrieval Points Extracted)**: 成功提取的推理点数量
+            - **推理轨迹有效性 (Reasoning Traces Valid)**: 符合 AgentIR 格式要求的推理轨迹数量
+            - **Oracle 一致性 (Oracle Consistency)**: 实际检索与预期的一致性
+
+            ## 评分指南
+            - **审计判定**: `PASS` (逻辑连贯，无关键缺失) | `FAIL` (出现逻辑跳跃或过度删减)
+            - **完整性**: very incomplete | incomplete | partially complete | mostly complete | fully complete
+            - **简洁性**: very redundant | redundant | average | concise | very concise
+            - **准确性**: very inaccurate | inaccurate | partially accurate | mostly accurate | fully accurate
+            - **规范性**: very poor | poor | average | good | excellent
+
+            ### 推理质量评分指南
+            - **推理密度**:
+              - **very poor**: < 0.3，大部分轮次是简单的工具调用无推理
+              - **poor**: 0.3 ≤ density < 0.5
+              - **average**: 0.5 ≤ density < 0.7
+              - **good**: 0.7 ≤ density < 0.85
+              - **excellent**: density ≥ 0.85
+
+            - **模式多样性**:
+              - **very poor**: 只有 1 种推理模式
+              - **poor**: 只有 2 种推理模式
+              - **average**: 3 种推理模式
+              - **good**: 3-4 种推理模式，分布均匀
+              - **excellent**: 4 种推理模式全部出现
+
+            ### AgentIR 对齐度评分指南
+            - **very poor**: 无法提取有效的 reasoning traces
+            - **poor**: 只有 1-2 个有效的 retrieval points
+            - **average**: 3-5 个有效的 retrieval points
+            - **good**: 5-8 个有效的 retrieval points，oracle_consistency > 0.7
+            - **excellent**: 8+ 个有效的 retrieval points，oracle_consistency > 0.85
+
+            ## 响应分析
+            ### 精炼后的对话轨迹
+            ```
+            {input_refined_trajectory}
+            ```
+
+            ### 逻辑骨架
+            ```
+            {input_logic_skeleton}
+            ```
+
+            ### 检索点标注
+            ```
+            {input_retrieval_points}
+            ```
+
+            ## 输出格式 (JSON)
+            {{
+              "audit": {{
+                "status": "PASS" | "FAIL",
+                "reasoning": "详细说明为何判定为 PASS 或 FAIL，特别是关于逻辑跳跃的分析"
+              }},
+              "evaluation": {{
+                "completeness": {{ "reasoning": "...", "rating": "..." }},
+                "conciseness": {{ "reasoning": "...", "rating": "..." }},
+                "skill_usage_accuracy": {{ "reasoning": "...", "rating": "...", "used_skills": [], "missing_skills": [], "misused_skills": [] }},
+                "skill_usage_norm_compliance": {{ "reasoning": "...", "rating": "...", "skills_checked": [ {{ "skill_name": "...", "compliance_status": "...", "violations": [] }} ] }}
+              }},
+              "reasoning_quality": {{
+                "reasoning_density": 0.75,  // 推理轮次 / 总轮次
+                "pattern_diversity": 3,  // 出现的推理模式数量
+                "pattern_distribution": {{
+                  "initial_exploration": 1,
+                  "gap_identification": 1,
+                  "hypothesis_testing": 1,
+                  "course_correction": 0
+                }},
+                "hypothesis_confirmation_rate": 0.8,
+                "course_correction_count": 1,
+                "rating": "excellent"
+              }},
+              "agentir_alignment": {{
+                "retrieval_points_extracted": 8,
+                "reasoning_traces_valid": 7,
+                "oracle_consistency": 0.85,
+                "rating": "good"
+              }}
+            }}
+          on_missing: "raise"
+    keys:
+      input:
+        input_refined_trajectory: "soft_refined_compressed"
+        input_logic_skeleton: "logic_skeleton"
+        input_retrieval_points: "retrieval_points_annotation"
+      output:
+        output_key: "audit_result"
+
+  op_audit_parse_filter:
+    type: JsonParseFilter
+    params:
+      required_fields:
+        - "audit"
+        - "evaluation"
+        - "reasoning_quality"
+        - "agentir_alignment"
+      field_types:
+        audit: dict
+        evaluation: dict
+        reasoning_quality: dict
+        agentir_alignment: dict
+    keys:
+      input:
+        input_key: "audit_result"
+      output:
+        output_key: "audit_result"
+
+  # --------------------------------------------------------------------------
+  # Stage 3.5: 质量过滤 (Quality Filter) - 过滤低质量轨迹
+  # --------------------------------------------------------------------------
+  op_quality_filter:
+    type: FormatStrPromptedGenerator
+    serving: qwen3_5_122b
+    params:
+      system_prompt: "你是一个质量过滤器，负责筛选高质量的 Agent 训练数据。"
+      prompt_template: |
+        ## 任务
+        根据质量审计结果，判定该轨迹是否可用于 Agent 训练。
+
+        ## 输入
+        - 审计结果：{audit_result}
+        - 逻辑骨架：{logic_skeleton}
+
+        ## 过滤规则（必须严格遵守）
+
+        ### 1. 精炼正确性
+        - 如果 audit.status = "FAIL" → reject
+
+        ### 2. 推理质量
+        - 如果 reasoning_quality.rating = "very poor" 或 "poor" → reject
+        - 如果 reasoning_quality.reasoning_density < 0.5 → reject
+        - 如果 reasoning_quality.pattern_diversity < 3 → reject（至少需要 3 种推理模式）
+
+        ### 3. AgentIR 对齐度
+        - 如果 agentir_alignment.rating = "very poor" 或 "poor" → reject
+        - 如果 agentir_alignment.retrieval_points_extracted < 3 → reject（至少需要 3 个推理点）
+
+        ### 4. 任务完成度
+        - 如果 evaluation.completeness.rating 为 "very incomplete" 或 "incomplete" → reject
+
+        ## 输出格式
+        {{
+          "filter_decision": "accept" | "reject",
+          "reasoning": "详细说明为何接受或拒绝",
+          "rejected_reasons": ["原因 1", "原因 2"]  // 如果 reject，列出具体原因
+        }}
+    keys:
+      input:
+        input_audit_key: "audit_result"
+        input_logic_skeleton_key: "logic_skeleton"
+      output:
+        output_key: "filter_result"
+
+  op_filter_parse_filter:
+    type: JsonParseFilter
+    params:
+      required_fields:
+        - "filter_decision"
+        - "reasoning"
+      field_types:
+        filter_decision: "str"
+        reasoning: "str"
+      field_values:
+        filter_decision: "accept"
+    keys:
+      input:
+        input_key: "filter_result"
+      output:
+        output_key: "filter_result"
+
+  # --------------------------------------------------------------------------
+  # Stage 4: 最终合并 (Final Merge)
+  # --------------------------------------------------------------------------
+  op_merge_outputs:
+    type: NestExtractOperator
+    params:
+      remove_all_keys: true
+    keys:
+      input:
+        input_id_key: "warc_record_id"
+        input_category_key: "category"
+        input_trajectory_key: "soft_refined_full"
+        input_logic_skeleton_key: "logic_skeleton"
+        input_audit_key: "audit_result"
+        input_filter_key: "filter_result"
+      output:
+        output_id_key: "warc_record_id"
+        output_category_key: "category"
+        output_trajectory_key: "trajectory"
+        output_logic_skeleton_key: "logic_skeleton"
+        output_audit_key: "trajectory_quality"
+        output_filter_key: "filter_result"
+
+# ==================== Pipeline ====================
+pipeline:
+  type: "PartitionPipelineParallelRun"
+  steps:
+    - "op_hard_cleaning"
+    - "op_content_compression"
+    - "op_soft_refinement"
+    - "op_logic_skeleton_extractor"
+    - "op_quality_audit"
+    - "op_audit_parse_filter"
+    - "op_quality_filter"
+    - "op_filter_parse_filter"
+    - "op_merge_outputs"
+  execution:
+    partitions: 1
+    max_parallelism: 1

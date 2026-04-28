@@ -1,0 +1,598 @@
+# seed-trajectory-synthesis-v1.yaml
+# 基于种子数据（seed）合成轨迹任务
+# 输入格式：part_00000005.jsonl 的输出格式
+
+metadata:
+  name: "seed-trajectory-synthesis-v1"
+  version: "1.2.1"
+  description: "从 5W1H 种子数据合成支持长程轨迹的任务 Pipeline (拆分里程碑生成 + 强化约束)"
+
+# ==================== 数据源 ====================
+data_source:
+  type: "FileDataSource"
+  params:
+    paths: [ "/data/wuziming/datasets/5w1h_part_00000001_balanced_sampled.jsonl" ]
+    format_type: "jsonl"
+
+# ==================== 存储 ====================
+storage:
+  type: "S3Storage"
+  params:
+    endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    output_s3_path: "s3://pedia-doc-ai/wuziming/seed-trajectory-synthesis/test/v0007/"
+    id_key: "warc_record_id"
+    cache_type: "jsonl"
+    cache_dir: /data/wuziming/tmp
+    cache_max_size_gb: 100
+
+# ==================== Serving ====================
+serving:
+  qwen3_5_122b:
+    type: "APILLMServing_request"
+    params:
+      api_url: "http://10.105.169.29:8000/v1/chat/completions"
+      model_name: "/data/share/models/Qwen3.5-122B-A10B/"
+      max_workers: 150
+      max_completion_tokens: 8192
+      read_timeout: 300
+      temperature: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repetition_penalty: 1.0
+      chat_template_kwargs:
+        enable_thinking: false
+
+# ==================== Operators ====================
+operators:
+  # ==========================================================================
+  # Stage 0: 种子数据字段准备
+  # ==========================================================================
+
+  op_seed_field_prepare:
+    type: "NestExtractOperator"
+    params:
+      remove_all_keys: false
+    keys:
+      input:
+        input_category_key: "category.task_category"
+        input_category_name_key: "category.task_category_name"
+        input_entities_key: "metadata.extracted_entities"
+        input_key_concepts_key: "metadata.key_concepts"
+      output:
+        output_category_key: "category"
+        output_category_name_key: "category_name"
+        output_entities_key: "entities"
+        output_key_concepts_key: "key_concepts"
+
+  # ==========================================================================
+  # Stage 1: 随机技能选择
+  # ==========================================================================
+
+  op_random_skills:
+    type: "RandomJsonlChoiceOperator"
+    params:
+      jsonl_file_path: "/data/wuziming/models/synthesis_config/free_skills.jsonl"
+      num_choices: 200
+      seed: 42
+    keys:
+      input:
+        input_hash_key: "warc_record_id"
+      output:
+        output_key: "all_skills"
+
+  # ==========================================================================
+  # Stage 2: 任务问题合成 (Step 1: Problem Synthesis)
+  # ==========================================================================
+
+  op_task_synthesis:
+    type: "FormatStrPromptedGenerator"
+    serving: "qwen3_5_122b"
+    params:
+      system_prompt: "你是一个顶级的任务轨迹合成专家。你的目标是将零散的【种子数据】转化为一个高质量、真实且支持超长对话（50轮+）的【智能体任务问\
+        题】。当前时间是 2026 年 4 月。"
+      prompt_template:
+        type: "FormatStrPrompt"
+        params:
+          f_str_template: |
+            # 1. 输入上下文
+            ## 种子素材库
+            - **种子 ID**: {input_id_key}
+            - **原始文本**: 
+            ```
+            {input_text_key}
+            ```
+            - **5W1H 提取结果**: 
+            ```
+            {input_w1h_key}
+            ```
+            - **任务类别**: {input_category_key} ({input_category_name_key})
+            - **关键实体**: {input_entities_key}
+            - **核心概念**: {input_key_concepts_key}
+
+            ## 可用 Skills 资源池
+            {input_all_skills_key}
+
+            ---
+
+            # 2. 任务构建流水线 (Execution Pipeline)
+            在生成最终问题前，请严格按照以下三个阶段进行内部思考：
+
+            ### Phase 1: 素材解析与裁剪 (Material Filtering)
+            - **目标识别**：从 `5W1H 提取结果` 中提取最核心的任务目标。**严禁全量覆盖**，只保留 1 个核心目标。
+            - **裁剪冗余**：将种子信息视为"素材池"而非"必做清单"。剔除冗余人物、次要事件，确保任务聚焦。
+            - **实体锚定**：**必须从 `关键实体` 中选择 3-8 个最相关的实体**，作为任务的关键锚点。这些实体必须出现在最终问题的背景描述或文件路径中。
+            - **概念融合**：**必须从 `核心概念` 中选取 2-4 个核心概念**，将其融入任务的逻辑链条或验证标准中。
+
+            ### Phase 2: 逻辑建模与技能编排 (Logic Modeling)
+            - **技能选择**：随机选择 0-3 个 skills（倾向于 $\\ge 1$）。
+            - **构建依赖链**：如果是多技能任务，必须建立实质性的【数据流】或【逻辑流】依赖（例如：$\\text{Skill A 的输出} \\rightarrow \\text{Skill B 的输入}$）。
+            - **设计推理闭环**：任务应引导 Agent 经历 $\\text{观察} \\rightarrow \\text{推理} \\rightarrow \\text{执行} \\rightarrow \\text{验证}$ 的完整链路，禁止简单的动作叠加。
+
+            ### Phase 3: 指令合成 (Instruction Synthesis)
+            - **遵循【自包含协议】 (Self-Containment Protocol)**：
+                - **零依赖**：问题必须在没有任何对话历史的情况下能被独立理解。
+                - **禁词表**：严禁使用"根据刚才提到的"、"延续上个话题"、"基于之前的讨论"、"如前所述"等指代词。
+                - **显式声明**：所有必要的背景、文档或前提条件必须在问题中明确指出。
+            - **设计线索链 (Clue Chain)**：在 `files_to_read` 中设计碎片化信息。避免单一文件包含所有答案，而是让 Agent 通过文件 A 发现线索 $\rightarrow$ 触发对文件 B 的检索 $\rightarrow$ 最终达成目标。
+            - **用户人格模拟**：模仿真实用户的表达方式——具体、有目的、带有合理的约束条件，避免机械的模板感。
+            - **类别对齐 (Category Alignment)**：**最终任务必须与 `任务类别` 类别完全一致**。严禁跨类别生成任务（例如：种子是 `investment_finance`，任务不能变成 `code_technical`）。
+
+            ---
+
+            # 3. 强制性约束
+            ## ⛔ 绝对禁区
+            - **禁止修改核心配置**：严禁要求修改 `openclaw.json`、`config.json`、`AGENTS.md`、`SOUL.md`、`USER.md`、`MEMORY.md` 等。
+            - **禁止特定技能**：避免使用包含 `register`, `add`, `inject`, `install`, `enable`, `configure`, `setup`, `init` 等关键字的底层管理类技能。
+            - **禁止涉及图片/二进制文件**：严禁生成涉及 `*-images`, `images/`, `photos/` 文件夹或图片格式文件的任务。
+
+            ## 📂 文件规范
+            - **路径前缀**：所有文件路径必须使用 `/workspace/`。
+            - **格式要求**：仅支持文本类格式 (csv, xlsx, pdf, docx, pptx, json, xml, txt, md, py, js, ts, log)。
+            - **命名规范**：使用描述性文件名（如 `quarterly_report_2024.xlsx`），禁止 `file1.txt`。
+
+            ---
+
+            # 4. 输出格式
+            请以以下 JSON 格式回答：
+            {{
+              "skill_analysis": "对所选 skills 功能的简要分析",
+              "selection_strategy": "详细说明技能间的逻辑依赖链",
+              "target_skills": ["skill1", "skill2"],
+              "num_skills": 2,
+              "question": "一个自包含、真实、逻辑自洽且具体的任务问题",
+              "files_to_read": []
+            }}
+
+            # 5. 正负例参考
+            - **❌ 错误 (依赖上下文/冗余)**: "基于刚才讨论的 STEM 教育，把刚才提到的所有人物全部汇总成表，延续之前的话题分析一下。"
+            - **✅ 正确 (自包含/聚焦)**: "读取 /workspace/assets/stem_education_2024.pdf，分析其中 Jim Gorman 老师提出的教育创新项目，并总结其提高学生参与度的三个核心策略，结果输出为 Markdown 格式。"
+
+            请开始执行流水线并生成任务。
+          on_missing: "raise"
+    keys:
+      input:
+        input_id_key: "warc_record_id"
+        input_text_key: "text"
+        input_w1h_key: "w1h"
+        input_category_key: "category"
+        input_category_name_key: "category_name"
+        input_entities_key: "entities"
+        input_key_concepts_key: "key_concepts"
+        input_all_skills_key: "all_skills"
+      output:
+        output_key: "synthesized_task"
+
+  # ==========================================================================
+  # Stage 3: 移除 all_skills（节省 token）
+  # ==========================================================================
+
+  op_remove_all_skills:
+    type: "NestExtractOperator"
+    params:
+      remove_all_keys: true
+    keys:
+      input:
+        input_id_key: "warc_record_id"
+        input_task_key: "synthesized_task"
+        input_category_key: "category"
+        input_text_key: "text"
+        input_metadata_key: "metadata"
+      output:
+        output_id_key: "warc_record_id"
+        output_task_key: "synthesized_task"
+        output_category_key: "category"
+        output_text_key: "text"
+        output_metadata_key: "metadata"
+
+  # ==========================================================================
+  # ==========================================================================
+  # Stage 4: 任务初步解析与合法性验证
+  # ==========================================================================
+
+  op_task_json_parser:
+    type: "JsonParseFilter"
+    params:
+      required_fields:
+        - "skill_analysis"
+        - "selection_strategy"
+        - "target_skills"
+        - "num_skills"
+        - "question"
+        - "files_to_read"
+      field_types:
+        skill_analysis: "str"
+        selection_strategy: "str"
+        target_skills: "list"
+        num_skills: "int"
+        question: "str"
+        files_to_read: "list"
+    keys:
+      input:
+        input_key: "synthesized_task"
+      output:
+        output_key: "synthesized_task"
+
+  # ==========================================================================
+  # Stage 4.5: 提取嵌套字段到顶层（为里程碑合成准备）
+  # ==========================================================================
+
+  op_extract_for_milestone:
+    type: "NestExtractOperator"
+    params:
+      remove_all_keys: false
+    keys:
+      input:
+        input_question_key: "synthesized_task.question"
+        input_skills_key: "synthesized_task.target_skills"
+        input_assets_key: "synthesized_task.files_to_read"
+      output:
+        output_question_key: "question"
+        output_skills_key: "target_skills"
+        output_assets_key: "files_to_read"
+
+  # ==========================================================================
+  # Stage 5: 里程碑合成 (Step 2: Milestone Synthesis)
+  # ==========================================================================
+
+  op_milestone_synthesis:
+    type: "FormatStrPromptedGenerator"
+    serving: "qwen3_5_122b"
+    params:
+      system_prompt: "你是一个顶级的任务轨迹规划专家。你的目标是为一个给定的【智能体任务问题】设计一套递进的【里程碑
+        (Milestones)】，以支持 50 轮以上的长程对话执行。"
+      prompt_template:
+        type: "FormatStrPrompt"
+        params:
+          f_str_template: |
+            # 1. 输入信息
+            ## 待规划任务
+            - **任务问题**: {input_question_key}
+            - **目标技能**: {input_skills_key}
+            - **涉及资产**: {input_assets_key}
+
+            ---
+
+            # 2. 规划要求 (Planning Requirements)
+            请根据上述任务，设计 3-5 个递进的里程碑 (Milestones)。
+
+            ### 设计原则：
+            - **递进性**：里程碑必须呈线性或网状递进。Stage N 的达成必须依赖于 Stage N-1 获得的关键信息。
+            - **具体性**：每个里程碑的【目标】必须是可观察的（例如："找到 X 的具体数值" 而非 "研究 X"）。
+            - **验收标准**：提供客观的验收准则，使得 Verifier 可以明确判定该阶段是否 completed。
+            - **线索引导**：明确指出在当前阶段需要从哪些资产文件中提取哪些关键线索 (required_clues)。
+
+            ---
+
+            # 3. 输出格式
+            请直接输出 JSON 格式，将里程碑列表添加到原任务对象中：
+            {{
+              "milestones": [
+                {{
+                  "stage": 1,
+                  "goal": "本阶段具体目标",
+                  "success_criteria": "验收标准",
+                  "required_clues": ["线索 A", "线索 B"]
+                }}
+              ]
+            }}
+
+            请开始规划里程碑。
+          on_missing: "raise"
+    keys:
+      input:
+        input_question_key: "question"
+        input_skills_key: "target_skills"
+        input_assets_key: "files_to_read"
+      output:
+        output_key: "milestones_data"
+
+  # ==========================================================================
+  # Stage 5.5: 里程碑 JSON 解析
+  # ==========================================================================
+
+  op_milestone_json_parser:
+    type: "JsonParseFilter"
+    params:
+      required_fields:
+        - "milestones"
+      field_types:
+        milestones: "list"
+    keys:
+      input:
+        input_key: "milestones_data"
+      output:
+        output_key: "milestones_data"
+
+  # ==========================================================================
+  # Stage 6: 合并里程碑到任务对象
+  # ==========================================================================
+
+  op_merge_milestones:
+    type: "NestExtractOperator"
+    params:
+      remove_all_keys: false
+    keys:
+      input:
+        input_task_key: "synthesized_task"
+        input_milestones_key: "milestones_data.milestones"
+      output:
+        output_task_key: "synthesized_task"
+        output_milestones_key: "milestones"
+
+  # ==========================================================================
+  # Stage 7: 任务质量过滤
+  # ==========================================================================
+
+  op_task_quality_filter:
+    type: "FormatStrPromptedGenerator"
+    serving: "qwen3_5_122b"
+    params:
+      system_prompt: "你是一个任务质量评估器。"
+      prompt_template:
+        type: "FormatStrPrompt"
+        params:
+          f_str_template: |
+            ## 任务
+            对技能使用问题及其里程碑进行**综合质量评估**，涵盖六个关键维度，确保其符合真实技能使用场景的高标准。
+
+            ## 目标
+            分析提供的任务 JSON (包含 milestones)，并从六个主要维度评估其质量：
+            1. **逻辑连贯性** - 里程碑之间是否存在合理的依赖链？
+            2. **可执行性** - 所选技能是否足以完成所有里程碑？
+            3. **复杂度** - 是否足以支撑 50 轮以上的对话（即是否存在足够的检索跳数）？
+            4. **真实性** - 场景的真实可信程度
+            5. **可验证性** - 验证最终模型答案正确性的难易程度
+            6. **稳定性** - 在不同时间和地理位置请求时答案的稳定性
+
+            ## 评估标准
+
+            ### 1. 逻辑连贯性 (Coherence)
+            **评估内容**：里程碑之间的依赖关系是否合理，是否存在逻辑跳跃。
+            **评分指南**：
+            - **very poor**：里程碑之间毫无关联，存在严重逻辑跳跃
+            - **poor**：依赖关系模糊，部分里程碑无法从前一阶段推导
+            - **average**：基本连贯，但部分里程碑的依赖不够明确
+            - **good**：依赖关系清晰，逻辑链条完整
+            - **excellent**：里程碑呈完美的递进关系，每个阶段都自然依赖前一阶段的发现
+
+            ### 2. 可执行性 (Executability)
+            **评估内容**：所选技能是否足以完成所有里程碑，路径是否通顺。
+            **评分指南**：
+            - **very poor**：技能完全无法完成任务，或路径存在致命缺陷
+            - **poor**：技能不足以完成部分里程碑，或路径存在明显问题
+            - **average**：技能基本够用，但路径不够优化
+            - **good**：技能足以完成任务，路径合理
+            - **excellent**：技能选择精准，路径高效且无冗余
+
+            ### 3. 复杂度 (Complexity)
+            **评估内容**：任务是否足以支撑 50 轮以上的对话，是否存在足够的检索跳数和推理深度。
+            **评分指南**：
+            - **very poor**：任务过于简单，预计 5 轮以内即可完成
+            - **poor**：任务较简单，预计 10 轮以内即可完成
+            - **average**：任务中等复杂度，预计 20-30 轮可完成
+            - **good**：任务较复杂，预计 30-50 轮可完成
+            - **excellent**：任务高度复杂，包含多跳检索和深度推理，预计 50 轮以上
+
+            ### 4. 真实性 (Realism)
+            **评估内容**：所描述场景的真实、可信和自然程度。
+            **评分指南**：
+            - **very poor**：人工、刻意或不可能的场景
+            - **poor**：有一些真实元素但感觉勉强或不太可能
+            - **average**：可信场景，有轻微真实性问题
+            - **good**：代表真实用例的真实场景
+            - **excellent**：完全自然、真实的场景，与真实用户需求无异
+
+            ### 5. 可验证性 (Verifiability)
+            **评估内容**：验证最终模型答案正确性的难易程度。
+            **评分指南**：
+            - **very poor**：完全自由形式的答案，需要大量人工判断
+            - **poor**：主要是主观答案，有一些可验证元素
+            - **average**：可以通过 LLM 比较验证的短句
+            - **good**：具有清晰客观组件和一些主观元素的答案
+            - **excellent**：可以通过简单规则、精确匹配或清晰成功标准验证的答案
+
+            ### 6. 稳定性 (Stability)
+            **评估内容**：在不同环境条件和系统上下文中提出问题时，答案的稳定性和一致性。
+            **评分指南**：
+            - **very poor**：答案在不同条件下显著变化（实时数据、位置特定、系统依赖）
+            - **poor**：答案可能因环境或系统因素而适度变化
+            - **average**：答案基本一致，因上下文有轻微变化
+            - **good**：答案在不同条件下保持基本一致
+            - **excellent**：答案完全独立于环境和系统因素
+
+            ## 问题分析
+
+            ### 任务 JSON
+            ```
+            {input_task_json_key}
+            ```
+
+            ## 输出
+            请以以下 JSON 格式提供回答：
+            {{
+              "coherence": {{
+                "reasoning": "详细说明里程碑之间的依赖关系和逻辑连贯性",
+                "rating": "very poor|poor|average|good|excellent"
+              }},
+              "executability": {{
+                "reasoning": "详细说明技能选择和路径的可行性",
+                "rating": "very poor|poor|average|good|excellent"
+              }},
+              "complexity": {{
+                "reasoning": "详细说明任务的复杂度和预计对话轮数，必须明确说明是否足以支撑 50 轮以上对话",
+                "rating": "very poor|poor|average|good|excellent",
+                "estimated_turns": "预计对话轮数（整数）"
+              }},
+              "realism": {{
+                "reasoning": "详细说明场景的真实性和可信度",
+                "rating": "very poor|poor|average|good|excellent"
+              }},
+              "verifiability": {{
+                "reasoning": "详细说明答案的可验证性",
+                "rating": "very poor|poor|average|good|excellent"
+              }},
+              "stability": {{
+                "reasoning": "详细说明答案的稳定性和环境依赖性",
+                "rating": "very poor|poor|average|good|excellent"
+              }},
+              "overall_score": 4.5,
+              "recommendation": "accept|reject",
+              "improvement_suggestions": ["建议 1", "建议 2"]
+            }}
+
+            ## 评分计算规则（必须严格遵守）
+
+            ### overall_score 计算
+            overall_score = (coherence + executability + complexity + realism + verifiability + stability) / 6
+            其中评分映射：very poor=1, poor=2, average=3, good=4, excellent=5
+            **必须精确计算，保留一位小数**
+
+            ### recommendation 判断逻辑（必须严格遵守）
+            - 如果 **complexity 为 poor 或 very poor** → recommendation = "reject"（无法支撑 50+ 轮对话）
+            - 如果 **complexity 为 average** 且 其他维度有 2 个及以上为 poor/very poor → recommendation = "reject"
+            - 否则 → recommendation = "accept"
+
+            ### 复杂度评估要求
+            - 必须明确估算预计对话轮数
+            - 如果 milestones < 3 个 → complexity 最高为 average
+            - 如果 milestones 之间缺乏多跳检索 → complexity 最高为 average
+            - 如果任务可以在 30 轮内完成 → complexity = poor 或 very poor
+            - **只有当任务明确需要 50+ 轮对话时，complexity 才能为 excellent**
+          on_missing: "raise"
+    keys:
+      input:
+        input_task_json_key: "synthesized_task"
+      output:
+        output_key: "task_quality"
+
+  op_quality_json_parser:
+    type: "JsonParseFilter"
+    params:
+      required_fields:
+        - "overall_score"
+        - "recommendation"
+      field_types:
+        overall_score: "float"
+        recommendation: "str"
+      field_values:
+        recommendation: accept
+    keys:
+      input:
+        input_key: "task_quality"
+      output:
+        output_key: "task_quality"
+
+  # ==========================================================================
+  # Stage 8: 字段提取到顶层
+  # ==========================================================================
+
+  op_extract_task_fields:
+    type: "NestExtractOperator"
+    params:
+      remove_all_keys: true
+    keys:
+      input:
+        input_id_key: "warc_record_id"
+        input_text_key: "text"
+        input_metadata_key: "metadata"
+        input_task_key: "synthesized_task"
+        input_question_key: "synthesized_task.question"
+        input_assets_key: "synthesized_task.files_to_read"
+        input_category_key: "category"
+        input_quality_eval_key: "task_quality"
+      output:
+        output_id_key: "warc_record_id"
+        output_text_key: "text"
+        output_metadata_key: "metadata"
+        output_task_key: "synthesized_task"
+        output_question_key: "question"
+        output_assets_key: "assets"
+        output_category_key: "category"
+        output_quality_eval_key: "task_quality"
+
+  # ==========================================================================
+  # Stage 9: 资产文件内容合成
+  # ==========================================================================
+
+  op_assets_generator:
+    type: "FileContextGenerator"
+    serving: "qwen3_5_122b"
+    params: {}
+    keys:
+      input:
+        input_files_key: "assets"
+        input_question_key: "question"
+      output:
+        output_key: "file_contents"
+
+  # ==========================================================================
+  # Stage 10: 最终输出合并
+  # ==========================================================================
+
+  op_merge_final_output:
+    type: "NestExtractOperator"
+    params:
+      remove_all_keys: true
+    keys:
+      input:
+        input_id_key: "warc_record_id"
+        input_text_key: "text"
+        input_metadata_key: "metadata"
+        input_task_key: "synthesized_task"
+        input_file_contents_key: "file_contents"
+        input_category_key: "category"
+        input_quality_eval_key: "task_quality"
+      output:
+        output_id_key: "warc_record_id"
+        output_text_key: "text"
+        output_metadata_key: "metadata"
+        output_task_key: "task"
+        output_file_contents_key: "file_contents"
+        output_category_key: "category"
+        output_quality_eval_key: "task_quality"
+
+# ==================== Pipeline ====================
+pipeline:
+  type: "PartitionPipelineParallelRun"
+  steps:
+    - "op_seed_field_prepare"
+    - "op_random_skills"
+    - "op_task_synthesis"
+    - "op_remove_all_skills"
+    - "op_task_json_parser"
+    - "op_extract_for_milestone"
+    - "op_milestone_synthesis"
+    - "op_milestone_json_parser"
+    - "op_merge_milestones"
+    - "op_task_quality_filter"
+    - "op_quality_json_parser"
+    - "op_extract_task_fields"
+    - "op_assets_generator"
+    - "op_merge_final_output"
+  execution:
+    partitions: 1
+    max_parallelism: 1
