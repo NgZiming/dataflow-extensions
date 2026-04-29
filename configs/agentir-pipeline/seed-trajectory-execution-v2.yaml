@@ -1,28 +1,28 @@
 # seed-trajectory-execution-v2.yaml
 # 基于已合成的任务问题执行轨迹生成与质量评估 Pipeline
-# v2 改进：AgentIR 对齐 - 推理轨迹捕获 + Milestone 间接引导
-# - op_extract_task_fields: 分离 agent_input (question) 和 verifier_input (question + milestones)
-# - op_trajectory_generator: Agent 只收到 question，Verifier 收到 milestones 用于间接引导
-# - op_retrieval_point_annotator: 从轨迹中提取推理点，对比预期 vs 实际（Capability D）
+# v3 改进：推理点标注前置 + 精炼引导 + 移除不必要的 AgentIR 字段
+# - op_retrieval_point_annotator: 在 soft_refiner 之前标注关键推理点，指导精炼
+# - op_soft_refiner: 利用标注结果强制保留关键推理轮次
+# - 移除 op_state_checkpoint_logger: SFT 训练不需要中间状态总结
 #
 # 核心设计：Milestones 不直接给 Agent，而是通过 Verifier 间接引导，避免"表演式"推理
 
 metadata:
   name: "seed-trajectory-execution-v2"
-  version: "2.0.0"
-  description: "执行合成任务并生成/评估轨迹的 Pipeline (v2: AgentIR 对齐 - 推理轨迹捕获 + Milestone 间接引导)"
-  changes_from_v1:
-    - "op_extract_task_fields: 分离 agent_input (question) 和 verifier_input (question + milestones)"
-    - "op_trajectory_generator: Agent 只收到 question，Verifier 根据 milestones 间接引导"
-    - "新增 op_retrieval_point_annotator: 从轨迹中提取推理点，对比预期 vs 实际（Capability D）"
-    - "新增 op_state_checkpoint_logger: 每 10 轮记录 Agent 的推理状态快照"
+  version: "3.0.0"
+  description: "执行合成任务并生成 SFT 训练数据的 Pipeline (v3: 推理点标注前置 + 精炼引导)"
+  changes_from_v2:
+    - "op_retrieval_point_annotator: 移至 soft_refiner 之前，标注关键推理点指导精炼"
+    - "op_soft_refiner: 利用标注结果强制保留关键推理轮次"
+    - "移除 op_state_checkpoint_logger: SFT 训练不需要中间状态总结"
+    - "优化：推理链完整性更有保障，减少 LLM 调用成本"
     - "AgentIR 对齐：捕获推理轨迹，确保训练数据质量"
 
 # ==================== 数据源 ====================
 data_source:
   type: "FileDataSource"
   params:
-    paths: [ "/data/wuziming/datasets/sampled_10k_high_quality.jsonl" ]
+    paths: [ "/workspace/part_00000001.jsonl" ]
     format_type: "jsonl"
 
 # ==================== 存储 ====================
@@ -83,18 +83,11 @@ operators:
       remove_all_keys: false
     keys:
       input:
-        # Agent 只收到 question（不看到 milestones，避免表演式推理）
-        input_question_key: "task.question"
-        
-        # Verifier 收到完整任务信息（包含 milestones，用于间接引导）
-        input_verifier_task_key: "task"  # 包含 question + milestones + expected_retrieval_point
-        
-        # 其他字段
-        input_skills_key: "task.target_skills"
+        input_question_key: "synthesized_task.question"
+        input_skills_key: "synthesized_task.target_skills"
         input_file_contents_key: "file_contents"
       output:
         output_question_key: "question"
-        output_verifier_task_key: "verifier_task"
         output_skills_key: "skills"
         output_file_contents_key: "file_contents"
 
@@ -107,91 +100,91 @@ operators:
     serving: openclaw
     params:
       enable_verification: true
-      # Verifier 的 prompt：根据 milestones 间接引导 Agent（关键改进）
+      max_verification_rounds: 5
       verification_prompt_template: |
         你是一个真实用户，正在检查 agent 有没有完成你的任务。
-        
+
         ---
-        
+
         【你的任务要求】
         {task_description}
-        
+
         【任务规划】（仅用于指导你的反馈，不要告诉 Agent）
-        {milestones_planning}
-        
+        {milestones}
+
         【Agent 已经做过的步骤】
         {agent_outputs}
-        
+
         【之前给过的反馈】(如果有)
         {feedbacks}
-        
+
         【Agent 生成的文件】(如果有)
         {file_contents}
-        
+
         ---
-        
+
         ## ⚠️ 重要注意事项 (关于文件内容)
         由于上下文长度限制，【Agent 生成的文件】部分可能已被截断。
         - 如果文件内容以 `...(内容被截断)` 结尾，请将其视为正常的系统截断，而非 Agent 的未完成。
         - **判定准则**:只要文件的开头结构正确，且在截断标签之前的内容逻辑连贯、符合任务要求，就应判定为 completed。
         - 只有当内容在截断之前就出现了明显的错误、格式崩溃或完全不相关的内容时，才判定为 incomplete。
-        
+
         ## 🎯 引导策略（根据当前 milestone 阶段调整反馈）
-        
+
         **重要**：你的目标是间接引导 Agent 形成多样化的推理模式，但不要直接告诉 Agent 有 milestones。
-        
+
         ### 如果 Agent 处于初始探索阶段（还没有明显推理）：
         - 可以问："你打算从哪里开始找起？"
         - 或者："你了解这个主题吗？有什么初步想法？"
         - 或者："这个问题涉及哪些方面？你需要先了解什么？"
         - **目标**：诱导 `initial_exploration` 推理模式
-        
+
         ### 如果 Agent 已经找到一些信息：
         - 可以问："你找到的这些信息，能证明你的想法吗？"
         - 或者："有没有其他可能？要不要再验证一下？"
         - 或者："A 和 B 之间是什么关系？能解释一下吗？"
         - **目标**：诱导 `gap_identification` 或 `hypothesis_testing` 推理模式
-        
+
         ### 如果 Agent 陷入死胡同或路径错误：
         - 可以问："我怀疑之前的理解可能有误，能不能换个角度想想？"
         - 或者："我刚想到，有没有可能是 X 而不是 Y？"
         - 或者："这个信息和之前找到的有矛盾吗？"
         - **目标**：诱导 `course_correction` 推理模式
-        
+
         ### 如果 Agent 已经接近完成：
         - 确认关键信息是否完整
         - 可以问："有没有遗漏的地方？再检查一下？"
         - **目标**：确保推理完整
-        
+
         ## ⚠️ 重要：反馈必须自然口语化
         - **不要说**："根据 milestone 规划，你应该..."（会暴露有规划）
         - **要说**："我觉得你可能漏了什么，再想想？"（自然引导）
         - **不要说**："现在进入 Stage 2，进行 hypothesis_testing"（机械表演）
         - **要说**："你找到的这些信息，能证明你的想法吗？"（自然引导）
-        
+
         ## 验证节奏与标准（关键）
         考虑到任务的最大尝试轮数为 5 轮，请根据当前的交互进度动态调整你的挑剔程度：
-        
+
         1. **早期阶段 (第 1-2 轮)**：
            - **模式：极致挑剔**。即使 Agent 完成了基本要求，也要寻找优化空间。
            - 除非结果近乎完美，否则倾向于判定为 `incomplete` 并给出具体的提升建议。
            - **引导重点**：鼓励 Agent 形成清晰的初始推理（initial_exploration）
-        
+
         2. **中期阶段 (第 3-4 轮)**：
            - **模式：标准核对**。重点检查 Agent 是否修正了之前的错误。
            - 只要功能完整、逻辑正确且无明显瑕疵，即可判定为 `completed`。
            - **引导重点**：鼓励 Agent 形成假设验证（hypothesis_testing）或发现缺口（gap_identification）
-        
+
         3. **后期阶段 (第 5 轮 / 接近上限)**：
            - **模式：宽容收尾**。如果 Agent 已经达到了任务的基本目标，即便仍有细微的改进空间，也应判定为 `completed`。
            - 避免在最后一轮因为极其微小的细节而判定为 `incomplete`，确保任务能有一个正向的收尾。
            - **引导重点**：确保推理完整，可以诱导一次 course_correction 来增加多样性
-        
+
         4. **判定优先级**：
            - 严重错误/不可抗力 → `aborted` (最高优先级)
            - 尚未完成/严重瑕疵 → `incomplete`
            - 基本目标达成/高质量交付 → `completed` (最低优先级)
-        
+
         ## 你的执行逻辑（内部思考）
         1. **证据核对**:对照【任务要求】,检查【Agent 做过的步骤】是否覆盖了所有关键点。
         2. **milestone 进度**:根据【任务规划】判断当前处于哪个 stage（仅用于自己参考，不要告诉 Agent）。
@@ -200,12 +193,12 @@ operators:
         5. **转化为口语**:将核对到的关键点转化为自然的聊天语言。
            - 如果是 `completed` → 简单夸奖或确认结果。
            - 如果是 `incomplete` → **像提醒朋友一样，具体指出缺失或出错的地方**，不要像在写审计报告。
-        
+
         ## 反馈风格要求
         - **必须纯口语化**,像在微信/Discord 上聊天，简短 (1-3 句话)。
         - **严禁出现** "根据证据"、"总结如下"、"判定为"、"根据 milestone" 等正式术语。
         - 避免正式报告风格 ("经评估..." ❌)。
-        
+
         ## 返回格式 (必须严格遵守 JSON 格式)
         请直接输出 JSON 字符串，不要包含任何 Markdown 标签或额外解释:
         {{
@@ -216,7 +209,7 @@ operators:
           "actual_reasoning_pattern_observed": "hypothesis_testing",  // 观察到的实际模式
           "pattern_match": true  // 实际是否符合预期
         }}
-        
+
         - judgment:
             - completed: 任务圆满完成。
             - incomplete: 任务未完成，但可以通过修改尝试修复。
@@ -237,35 +230,73 @@ operators:
         input_question_key: "question"
         input_skills_key: "skills"
         input_files_data_key: "file_contents"
-        input_verifier_task_key: "verifier_task"  # 传递给 Verifier（包含 milestones）
+        input_milestones_key: "milestones"
       output:
         output_key: "generated_trajectory"
 
   # ==========================================================================
-  # Stage 1.5: 推理点标注（Capability D - 从轨迹中提取推理点）
+  # Stage 1.3: 确定性清洗（减少冗余数据）
+  # ==========================================================================
+
+  op_hard_cleaner:
+    type: HardCleaningOperator
+    params: # 使用默认配置：路径脱敏、剔除身份探测、消除冗余 I/O
+    keys:
+      input:
+        input_trajectory_key: "generated_trajectory"
+      output:
+        output_key: "cleaned_trajectory"
+
+  # ==========================================================================
+  # Stage 1.35: 内容压缩（压缩超长消息内容，为 LLM 精炼做准备）
+  # ==========================================================================
+
+  op_content_compressor:
+    type: TrajectoryContentCompressor
+    params:
+      max_content_len: 2000 # 超过 2000 字符的内容会被压缩
+      keep_len: 1000 # 保留头尾各 1000 字符
+    keys:
+      input:
+        input_trajectory_key: "cleaned_trajectory"
+      output:
+        output_key: "compressed_trajectory"
+
+  # ==========================================================================
+  # Stage 1.4: 推理点标注（使用压缩轨迹，标注关键推理点指导后续精炼）
   # ==========================================================================
 
   op_retrieval_point_annotator:
     type: FormatStrPromptedGenerator
     serving: qwen3_5_122b
     params:
-      system_prompt: "你是一个轨迹分析专家，负责从完整轨迹中提取检索点和推理轨迹。"
+      system_prompt: "你是一个轨迹分析专家，负责从压缩轨迹中标注关键推理点，指导后续精炼步骤保留这些关键轮次。"
       prompt_template: |
         ## 任务
-        分析提供的完整轨迹，提取所有检索点（retrieval points）及其对应的推理轨迹。
-        
+        分析压缩轨迹，标注所有关键推理点的位置，供后续精炼步骤参考。
+
+        ## ⚠️ 重要：内容已被压缩
+        某些消息的 content/reasoning_content/tool_calls.arguments 可能被截断，带有：
+        `... [Content truncated for refinement: total length XXX chars] ...`
+
+        ### 压缩内容的处理原则：
+        1. **仍然可以识别推理点** - 工具调用和推理模式通常在压缩前的头部分
+        2. **标注 related_message_ids** - 即使内容被压缩，消息 ID 仍然有效，精炼时可以直接引用
+        3. **在 deviation_analysis 中标注** - 如果推理链因压缩不完整
+        4. **优先关注工具调用** - search/retrieval 工具调用不会被压缩，是关键线索
+
         ## 输入
-        - 完整轨迹：{full_trajectory}
-        - 预期 milestones: {milestones}（来自合成阶段）
-        
-        ## 提取规则
+        - 压缩轨迹：{input_trajectory_key}
+        - 预期 milestones: {input_milestones_key}
+
+        ## 标注规则
         对于轨迹中的每次 search/retrieval 工具调用：
         1. 定位该调用前的 N 轮对话（通常是 1-3 轮）
-        2. 提取 Agent 的推理陈述作为 reasoning_trace
+        2. 提取 Agent 的推理陈述作为 reasoning_trace（如果可用）
         3. 分类推理模式：[initial_exploration | gap_identification | hypothesis_testing | course_correction]
-        4. 提取实际的查询 query
-        5. 对比合成阶段的 expected_retrieval_point，检查是否一致
-        
+        4. 提取实际的查询 query（从 tool_calls.arguments）
+        5. **标注该推理点对应的 message_id 列表**（用于精炼时保留）
+
         ## 推理模式分类标准
         - `initial_exploration`: Agent 首次搜索某主题，没有先前发现
           * 典型表述："我需要查找...", "我想了解...", "关于 X 的信息是..."
@@ -275,82 +306,114 @@ operators:
           * 典型表述："我发现了 X，现在我需要验证 Y", "基于...我推测..."
         - `course_correction`: 发现先前路径错误，需要调整方向
           * 典型表述："我之前的理解有误", "看来...是不正确的", "需要重新搜索..."
-        
+
         ## 输出格式
         {{
-          "trajectory_id": "{trajectory_id}",
-          "extracted_retrieval_points": [
+          "trajectory_id": "{input_trajectory_id_key}",
+          "critical_message_ids": ["a7f3k9m2", "b4x8n1p5", "c2y6q3r8", "d9z5t7w1", "e3v1u4j6"],  # 必须保留的 message_id 列表（8 位 hash）
+          "retrieval_points": [
             {{
-              "turn_id": 8,
-              "milestone_stage": 2,
-              "reasoning_trace": "在 Stage 1 我发现了 composer X 获得了 2012 年 Grammy，现在我需要验证他是否在 2010 年代在小型工作室创作过 progressive house 音乐。",
+              "message_id": "c2y6q3r8",  # 检索点对应的消息 ID（8 位 hash，与 messages[].id 对齐）
               "reasoning_pattern": "hypothesis_testing",
               "actual_query": "composer X progressive house 2010s backroom studio",
-              "matches_expected": true,
-              "expected_pattern": "hypothesis_testing",
-              "deviation_analysis": "实际推理模式与预期一致，但查询更具体"
+              "related_message_ids": ["b4x8n1p5", "c2y6q3r8", "d9z5t7w1"],  # 与该推理点相关的消息 ID
+              "compression_notes": "reasoning_content 被压缩，但工具调用完整"
             }}
           ],
           "reasoning_pattern_distribution": {{
             "initial_exploration": 1,
             "gap_identification": 2,
-            "hypothesis_testing": 3,
+            "hypothesis_testing": 4,
             "course_correction": 1
           }},
-          "pattern_diversity_score": 3,  // 不同模式的数量
-          "overall_reasoning_quality": "good"  // overall: poor/average/good/excellent
+          "pattern_diversity_score": 4
         }}
     keys:
       input:
-        input_trajectory_key: "generated_trajectory"
-        input_milestones_key: "verifier_task.milestones"
+        input_trajectory_key: "compressed_trajectory" # 使用压缩轨迹，确保在上下文限制内
+        input_milestones_key: "milestones"
         input_trajectory_id_key: "warc_record_id"
       output:
         output_key: "retrieval_points_annotation"
 
   # ==========================================================================
-  # Stage 1.7: 中间状态日志（每 10 轮记录推理状态快照）
+  # Stage 1.5: 语义精炼（利用标注结果强制保留关键推理轮次）
   # ==========================================================================
 
-  op_state_checkpoint_logger:
-    type: FormatStrPromptedGenerator
+  op_soft_refiner:
+    type: SoftRefinementOperator
     serving: qwen3_5_122b
     params:
-      system_prompt: "你是一个轨迹分析专家，负责记录 Agent 的中间推理状态。"
+      max_tokens: 80000 # 目标：将轨迹压缩到 80k tokens
+      overlap_tokens: 2000 # 增加重叠，确保推理点不丢失
+      system_prompt: "你是一个轨迹分析专家，负责精炼轨迹。已标注关键推理点，必须严格保留。"
       prompt_template: |
-        ## 任务
-        在轨迹的关键节点（每 10 轮），总结 Agent 当前的推理状态。
-        
-        ## 输入
-        - 当前轨迹片段：{trajectory_fragment}
-        - 当前轮数：{current_turn}
-        - 预期 milestones: {milestones}
-        
-        ## 输出格式
+        你是一个轨迹分析专家，负责精炼轨迹以提取推理点。
+
+        ### ⚠️ 重要：输入内容已被压缩
+        某些消息的 content/reasoning_content/tool_calls.arguments 可能被截断，带有：
+        `... [Content truncated for refinement: total length XXX chars] ...`
+
+        ### ⚠️ 重要：推理点标注的指导意义
+        以下标注结果来自 `op_retrieval_point_annotator`，它告诉你哪些消息包含关键推理点：
+
+        **critical_message_ids**：必须保留的 message_id 列表（与 messages[].id 对齐）。这些消息包含：
+        - 搜索/检索工具调用
+        - 推理陈述（initial_exploration/gap_identification/hypothesis_testing/course_correction）
+        - 关键发现或验证结果
+        **删除这些消息会导致推理链断裂，训练数据质量严重下降！**
+
+        **retrieval_points**：每个检索点的详细信息，包括：
+        - message_id: 检索点对应的消息 ID（与 messages[].id 对齐）
+        - reasoning_pattern: 推理模式类型（用于确保多样性）
+        - related_message_ids: 与该推理点相关的消息 ID（需要一起保留）
+        - compression_notes: 标注该点是否有压缩影响
+
+        ### 压缩内容的处理原则：
+        1. **不要基于被压缩的内容做精确判断** - 中间信息已丢失
+        2. **优先保留工具调用和关键结果** - 即使内容被压缩
+        3. **如果推理链不完整** - 标记为 [KEEP] 但记录"推理链可能不完整"
+        4. **被压缩的长工具返回** - 如果工具调用本身成功，保留该消息
+        5. **被压缩的 reasoning_content** - 如果前后文有推理模式线索，保留该消息
+
+        ### 任务目标：
+        1. **必须保留**（优先级最高）：
+           - 所有 `critical_message_ids` 中的消息（这些是标注的关键推理点）
+           - 所有 `retrieval_points` 中的 `related_message_ids`
+           - 所有搜索/检索工具调用（即使不在标注中）
+        2. **应该保留**（优先级高）：
+           - 所有推理陈述（initial_exploration/gap_identification/hypothesis_testing/course_correction）
+           - 关键发现或验证结果
+        3. **可以删除**（优先级低）：
+           - [PERFORM] 表演性叙述（"让我检查一下...", "好的，我来搜索一下..."）
+           - [SPIRAL] 重复失败循环（同一问题重复 3 次以上）
+           - [REDUNDANT] 重复信息（但保留第一次出现的）
+
+        ### 精炼原则：
+        - **推理链完整性优先**：宁可保留冗余，不要删除关键推理
+        - **标注结果必须遵守**：`critical_message_ids` 中的消息绝对不能删除
+        - **推理模式多样性**：确保保留至少 3 种不同的推理模式
+
+        ### 输出格式（严格 JSON）：
         {{
-          "state_checkpoint": {{
-            "turn_id": 10,
-            "completed_milestones": [1],
-            "current_milestone": 2,
-            "key_discoveries": [
-              "发现 X 获得了 2012 年 Grammy",
-              "发现 X 在 2010-2015 年间活跃",
-              "发现 progressive house 是可能的风格"
-            ],
-            "open_questions": [
-              "X 是否在小型工作室创作过音乐？",
-              "是否有具体的 backroom 录音证据？"
-            ],
-            "current_hypothesis": "X 可能在 backroom studio 创作过 progressive house",
-            "next_retrieval_plan": "搜索 'X backroom studio recording 2010s'"
-          }}
+          "keep": ["a7f3k9m2", "b4x8n1p5", ...],
+          "drop": {{"c2y6q3r8": "[PERFORM]", "d9z5t7w1": "[SPIRAL]"}},
+          "preservation_notes": "保留了所有 critical_message_ids 中的 {X} 条消息，推理模式分布：{{...}}"
         }}
+
+        ### 推理点标注结果：
+        {retrieval_points_annotation}
+
+        ### 轨迹片段：
+        {messages_str}
     keys:
       input:
-        input_trajectory_key: "generated_trajectory"
-        input_milestones_key: "verifier_task.milestones"
+        input_full_trajectory_key: "cleaned_trajectory"
+        input_compressed_trajectory_key: "compressed_trajectory"
+        input_retrieval_points_key: "retrieval_points_annotation" # 新增：利用标注结果
       output:
-        output_key: "state_checkpoints"
+        output_full_key: "refined_full_trajectory"
+        output_compressed_key: "refined_compressed_trajectory"
 
   # ==========================================================================
   # Stage 2: 轨迹后处理 (Post-processing)
@@ -362,7 +425,7 @@ operators:
       prepend_system_message: true
     keys:
       input:
-        input_trajectory_key: "generated_trajectory"
+        input_trajectory_key: "refined_full_trajectory"
       output:
         output_key: "training_format"
 
@@ -383,7 +446,6 @@ operators:
         input_task_key: "task"
         input_trajectory_key: "training_format"
         input_retrieval_points_key: "retrieval_points_annotation"
-        input_state_checkpoints_key: "state_checkpoints"
         input_files_data_key: "file_contents"
       output:
         output_id_key: "warc_record_id"
@@ -393,7 +455,6 @@ operators:
         output_task_key: "task"
         output_trajectory_key: "trajectory"
         output_retrieval_points_key: "retrieval_points_annotation"
-        output_state_checkpoints_key: "state_checkpoints"
         output_files_data_key: "file_contents"
 
 # ==================== Pipeline ====================
@@ -402,10 +463,12 @@ pipeline:
   steps:
     - "op_extract_task_fields"
     - "op_trajectory_generator"
-    - "op_retrieval_point_annotator"
-    - "op_state_checkpoint_logger"
+    - "op_hard_cleaner"
+    - "op_content_compressor"
+    - "op_retrieval_point_annotator" # 在精炼之前标注关键推理点
+    - "op_soft_refiner" # 利用标注结果强制保留关键推理轮次
     - "op_trajectory_format_converter"
     - "op_merge_outputs"
   execution:
-    partitions: 10
-    max_parallelism: 4
+    partitions: 1
+    max_parallelism: 1

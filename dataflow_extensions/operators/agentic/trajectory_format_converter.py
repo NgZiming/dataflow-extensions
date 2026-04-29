@@ -31,12 +31,13 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, List, Optional
 
 import pandas as pd
 
 from dataflow import get_logger
 from dataflow.core import OperatorABC
+from dataflow.core.llm_serving import MessageDict, TrajectoryDict
 from dataflow.utils.registry import OPERATOR_REGISTRY
 from dataflow.utils.storage import DataFlowStorage
 
@@ -49,10 +50,7 @@ class TrajectoryFormatConverterOperator(OperatorABC):
     将 TrajectoryDict 转换为训练数据格式。
     """
 
-    def __init__(
-        self,
-        prepend_system_message: bool = True,
-    ):
+    def __init__(self, prepend_system_message: bool = True):
         """
         初始化转换器操作符。
 
@@ -60,12 +58,12 @@ class TrajectoryFormatConverterOperator(OperatorABC):
             prepend_system_message: 是否将 system prompt 作为第一条 message 添加
         """
         self.prepend_system_message = prepend_system_message
-
-        get_logger().info(
+        self.logger = get_logger()
+        self.logger.info(
             f"Initializing TrajectoryFormatConverterOperator with prepend_system_message={prepend_system_message}"
         )
 
-    def _detect_session_info(self, trajectory: dict) -> str:
+    def _detect_session_info(self, trajectory: TrajectoryDict) -> str:
         """从轨迹中提取 session id。
 
         策略:
@@ -79,28 +77,15 @@ class TrajectoryFormatConverterOperator(OperatorABC):
         Returns:
             session id 字符串
         """
-        # 策略 1: 从 trajectory 的 session_id 字段获取
-        session_id = trajectory.get("session_id")
+        messages: list[MessageDict] = trajectory["messages"]
+        first_msg = messages[0]
+        session_id = first_msg.get("session_id", None)
         if session_id:
             return session_id
 
-        # 策略 2: 从第一条消息的 session_file 字段提取
-        messages = trajectory.get("messages", [])
-        if messages:
-            first_msg = messages[0]
-            if isinstance(first_msg, dict):
-                session_file = first_msg.get("session_file", "")
-                if session_file:
-                    import os
-
-                    filename = os.path.basename(session_file)
-                    session_id = os.path.splitext(filename)[0]
-                    if session_id:
-                        return session_id
-
         return "unknown-session"
 
-    def _convert_message(self, msg: dict) -> dict[str, Any] | None:
+    def _convert_message(self, msg: MessageDict) -> dict[str, Any] | None:
         """转换单条消息到训练格式。
 
         期望的输入格式 (MessageDict):
@@ -118,9 +103,6 @@ class TrajectoryFormatConverterOperator(OperatorABC):
         Returns:
             转换后的消息，或 None (如果是元数据消息)
         """
-        if not isinstance(msg, dict):
-            return None
-
         role = msg.get("role", "unknown")
 
         # 过滤掉 role 为 "unknown" 的消息
@@ -134,18 +116,15 @@ class TrajectoryFormatConverterOperator(OperatorABC):
         # 处理 toolResult 特殊格式
         if role == "toolResult":
             # 优先从 tool_results 列表中提取 (匹配 CLIOpenClawServing 的结构)
-            tool_results_list = msg.get("tool_results", [])
-            if isinstance(tool_results_list, list) and len(tool_results_list) > 0:
-                tr = tool_results_list[0]
-                tool_name = tr.get("toolName", tr.get("name", "unknown_tool"))
-                tool_call_id = tr.get("toolCallId", tr.get("tool_call_id", tr.get("id", "no_id")))
-                # 此时 content 应该是 tr 内部的 content
-                raw_content = tr.get("content", msg.get("content", ""))
-            else:
-                # fallback 到根目录提取
-                tool_name = msg.get("toolName", msg.get("name", "unknown_tool"))
-                tool_call_id = msg.get("toolCallId", msg.get("tool_call_id", msg.get("id", "no_id")))
-                raw_content = msg.get("content", "")
+            tool_results_list = msg["tool_results"]
+
+            tr = tool_results_list[0]
+            tool_name = tr.get("toolName", tr.get("name", "unknown_tool"))
+            tool_call_id = tr.get(
+                "toolCallId", tr.get("tool_call_id", tr.get("id", "no_id"))
+            )
+            # 此时 content 应该是 tr 内部的 content
+            raw_content = tr.get("content", msg.get("content", ""))
 
             if isinstance(raw_content, list):
                 text_parts = []
@@ -212,93 +191,31 @@ class TrajectoryFormatConverterOperator(OperatorABC):
         reasoning_content = msg.get("thought")
 
         # 处理工具调用
-        tool_calls = msg.get("tool_calls", [])
+        tool_calls = msg["tool_calls"]
         formatted_tool_calls = []
-        if isinstance(tool_calls, list):
-            for tc in tool_calls:
-                if not isinstance(tc, dict):
-                    continue
-                func = tc.get("function", tc)
-                tool_name = func.get("name", tc.get("name", "unknown_tool"))
-                args = func.get("arguments", tc.get("arguments", {}))
-                call_id = tc.get("id", tc.get("id", "no_id"))
+        for tc in tool_calls:
+            if not isinstance(tc, dict):
+                continue
+            func = tc.get("function", tc)
+            tool_name = func.get("name", tc.get("name", "unknown_tool"))
+            args = func.get("arguments", tc.get("arguments", {}))
+            call_id = tc.get("id", tc.get("id", "no_id"))
 
-                if isinstance(args, dict):
-                    args_str = json.dumps(args, ensure_ascii=False)
-                else:
-                    args_str = str(args)
+            if isinstance(args, dict):
+                args_str = json.dumps(args, ensure_ascii=False)
+            else:
+                args_str = str(args)
 
-                formatted_tool_calls.append(
-                    {
-                        "id": call_id,
-                        "type": "function",
-                        "function": {"name": tool_name, "arguments": args_str},
-                    }
-                )
-
-        # 处理工具结果
-        tool_results = msg.get("tool_results", [])
-        formatted_tool_results = []
-        if isinstance(tool_results, list):
-            for tr in tool_results:
-                if not isinstance(tr, dict):
-                    continue
-                tool_name = tr.get("toolName", tr.get("name", "unknown_tool"))
-                tool_call_id = tr.get(
-                    "toolCallId", tr.get("tool_call_id", tr.get("id", "no_id"))
-                )
-                content = tr.get("content", "")
-
-                if isinstance(content, list):
-                    text_parts = []
-                    for item in content:
-                        if isinstance(item, dict) and item.get("type") == "text":
-                            text_parts.append(item.get("text", ""))
-                        elif isinstance(item, str):
-                            text_parts.append(item)
-                    content = " ".join(text_parts).strip()
-                elif isinstance(content, (dict, list)):
-                    content = json.dumps(content, ensure_ascii=False)
-
-                # 复制原始消息的 id 和 parentId 信息
-                tool_msg = {
-                    "role": "tool",
-                    "name": tool_name,
-                    "tool_call_id": tool_call_id,
-                    "content": str(content),
+            formatted_tool_calls.append(
+                {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {"name": tool_name, "arguments": args_str},
                 }
-                # 传递 id 和 parentId 信息
-                if tr.get("id"):
-                    tool_msg["id"] = tr["id"]
-                if tr.get("parentId"):
-                    tool_msg["parentId"] = tr["parentId"]
-                # 传递 session_id（优先使用 tr 的，否则使用父消息的）
-                if tr.get("session_id"):
-                    tool_msg["session_id"] = tr["session_id"]
-                elif "session_id" in msg:
-                    tool_msg["session_id"] = msg["session_id"]
-
-                formatted_tool_results.append(tool_msg)
+            )
 
         # 处理普通文本内容
-        content = msg.get("content", "")
-
-        # 如果 content 是列表，解析它
-        if isinstance(content, list):
-            text_parts = []
-            thinking_part = None
-            for item in content:
-                if isinstance(item, dict):
-                    if item.get("type") == "text":
-                        text_parts.append(item.get("text", ""))
-                    elif item.get("type") == "thinking":
-                        thinking_part = item.get("thinking", "")
-            content = " ".join(text_parts).strip()
-            # 如果 thinking 在 content 列表中，优先使用它
-            if thinking_part and not reasoning_content:
-                reasoning_content = thinking_part
-        elif isinstance(content, (dict, list)):
-            content = json.dumps(content, ensure_ascii=False)
+        content = msg["content"]
 
         # 构建结果消息
         result_msg: dict[str, Any] = {"role": mapped_role}
@@ -320,13 +237,9 @@ class TrajectoryFormatConverterOperator(OperatorABC):
         if formatted_tool_calls:
             result_msg["tool_calls"] = formatted_tool_calls
 
-        # 如果有 tool_results，返回多个消息
-        if formatted_tool_results:
-            return [result_msg] + formatted_tool_results
-
         return result_msg
 
-    def _extract_tools_from_messages(self, messages: list) -> list[dict]:
+    def _extract_tools_from_messages(self, messages: List[MessageDict]) -> List[dict]:
         """从消息中提取所有使用过的工具定义。
 
         Args:
@@ -813,38 +726,9 @@ class TrajectoryFormatConverterOperator(OperatorABC):
             },
         }
 
-    def _convert(
-        self, trajectory_data: dict[str, Any] | str | None
-    ) -> dict[str, Any] | None:
+    def _convert(self, trajectory_data: TrajectoryDict) -> dict:
         """转换 TrajectoryDict 到训练数据格式。"""
-        if trajectory_data is None:
-            return None
-
-        # 如果是字符串，解析 JSON
-        if isinstance(trajectory_data, str):
-            try:
-                trajectory_data = json.loads(trajectory_data)
-            except json.JSONDecodeError:
-                get_logger().warning(
-                    f"Failed to parse JSON string: {trajectory_data[:100]}"
-                )
-                return None
-
-        if not isinstance(trajectory_data, dict):
-            get_logger().warning(f"Invalid input type: {type(trajectory_data)}")
-            return None
-
-        # 提取 system prompt (从 messages 中查找)
-        system_prompt = None
-        messages = trajectory_data.get("messages", [])
-        for msg in messages:
-            if isinstance(msg, dict) and msg.get("role") == "system":
-                system_prompt = msg.get("content", "")
-                break
-
-        # 如果没有 system message，尝试从 task_description 构造
-        if not system_prompt and trajectory_data.get("task_description"):
-            system_prompt = f"Task: {trajectory_data['task_description']}"
+        messages: list[MessageDict] = trajectory_data.get("messages", [])
 
         # 提取 session id
         session_id = self._detect_session_info(trajectory_data)
@@ -860,9 +744,7 @@ class TrajectoryFormatConverterOperator(OperatorABC):
             isinstance(msg, dict) and msg.get("role") == "system" for msg in messages
         )
 
-        # 只有在以下情况才添加 system message：
-        # 1. prepend_system_message=True 且原始消息中没有 system message
-        if self.prepend_system_message and system_prompt and not has_existing_system:
+        if self.prepend_system_message:
             final_messages.append({"role": "system", "content": system_prompt})
 
         # 转换每条消息
@@ -889,10 +771,6 @@ class TrajectoryFormatConverterOperator(OperatorABC):
         result["final_output"] = trajectory_data.get("final_output", "")
         result["total_rounds"] = trajectory_data.get("total_rounds", 0)
         result["is_completed"] = trajectory_data.get("is_completed", False)
-        if trajectory_data.get("errors"):
-            result["errors"] = trajectory_data["errors"]
-        if trajectory_data.get("files_created"):
-            result["files_created"] = trajectory_data["files_created"]
 
         return result
 
@@ -913,19 +791,25 @@ class TrajectoryFormatConverterOperator(OperatorABC):
         converted = 0
 
         results = []
-        for idx, row in input_df.iterrows():
-            input_data = row[input_trajectory_key]
+        for row in input_df.to_dict(orient="records"):
+            input_data: Optional[TrajectoryDict] = row.get(input_trajectory_key, None)
+            if not input_data:
+                continue
+
             result = self._convert(input_data)
-            results.append({output_key: result})
-            if result is not None:
-                converted += 1
+
+            if not result:
+                continue
+
+            converted += 1
+            row[output_key] = result
+            results.append(row)
 
         get_logger().info(
             f"Trajectory format conversion complete. Total: {total}, Converted: {converted}"
         )
 
-        result_df = pd.DataFrame(results)
-        return pd.concat([input_df, result_df], axis=1)
+        return pd.DataFrame(results)
 
     def run(
         self,
@@ -936,5 +820,4 @@ class TrajectoryFormatConverterOperator(OperatorABC):
         df: pd.DataFrame = storage.read("dataframe")
         simplified_df = self.run_data_frame(df, input_trajectory_key, output_key)
         storage.write(simplified_df)
-
         return output_key

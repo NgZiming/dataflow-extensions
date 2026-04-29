@@ -1,7 +1,7 @@
 import copy
 import json
 
-from typing import Any
+from typing import Any, Optional
 
 import pandas as pd
 
@@ -9,6 +9,7 @@ from tqdm import tqdm
 
 from dataflow import get_logger
 from dataflow.core import OperatorABC
+from dataflow.core.llm_serving import MessageDict, TrajectoryDict
 from dataflow.utils.registry import OPERATOR_REGISTRY
 from dataflow.utils.storage import DataFlowStorage
 
@@ -80,7 +81,7 @@ class HardCleaningOperator(OperatorABC):
             return {k: self._desensitize_text(v) for k, v in text.items()}
         return text
 
-    def _clean_trajectory(self, messages: list[dict]) -> list[dict]:
+    def _clean_trajectory(self, messages: list[MessageDict]) -> list[MessageDict]:
         """核心清洗逻辑。"""
         if not messages:
             return []
@@ -92,10 +93,10 @@ class HardCleaningOperator(OperatorABC):
 
         while i < len(messages):
             msg = messages[i]
-            role = msg.get("role")
+            role = msg["role"]
 
             # 1. 处理身份探测剔除 (read -> ENOENT)
-            if role == "assistant" and "tool_calls" in msg:
+            if role == "assistant":
                 found_probe = False
                 for call in msg["tool_calls"]:
                     func_info = call.get("function", {})
@@ -108,10 +109,9 @@ class HardCleaningOperator(OperatorABC):
                                 messages
                             ):
                                 next_msg = messages[i + 1]
-                                if next_msg.get("role") == "tool" and (
-                                    "ENOENT" in next_msg.get("content", "")
-                                    or "not found"
-                                    in next_msg.get("content", "").lower()
+                                if next_msg["role"] == "tool" and (
+                                    "ENOENT" in next_msg["content"]
+                                    or "not found" in next_msg["content"].lower()
                                 ):
                                     self.logger.debug(
                                         f"Dropping identity probe: {filename}"
@@ -125,7 +125,7 @@ class HardCleaningOperator(OperatorABC):
                     continue
 
             # 2. 处理冗余 I/O 和重复检查
-            if role == "assistant" and "tool_calls" in msg:
+            if role == "assistant":
                 new_tool_calls = []
                 skip_msg = False
 
@@ -152,15 +152,9 @@ class HardCleaningOperator(OperatorABC):
                     except json.JSONDecodeError:
                         new_tool_calls.append(call)
 
-                if (
-                    "tool_calls" in msg
-                    and len(msg["tool_calls"]) > 0
-                    and not new_tool_calls
-                ):
+                if len(msg["tool_calls"]) > 0 and not new_tool_calls:
                     skip_msg = True
-                    if (i + 1) < len(messages) and messages[i + 1].get(
-                        "role"
-                    ) == "tool":
+                    if (i + 1) < len(messages) and messages[i + 1]["role"] == "tool":
                         i += 1
                 elif new_tool_calls:
                     if len(new_tool_calls) < len(msg["tool_calls"]):
@@ -184,11 +178,17 @@ class HardCleaningOperator(OperatorABC):
     ):
         rtn = []
         for x in tqdm(df.to_dict(orient="records")):
-            new_d = copy.copy(x[input_trajectory_key])
-            messages = x[input_trajectory_key]["messages"]
+            tra: Optional[TrajectoryDict] = x.get(input_trajectory_key, None)
+            if not tra:
+                continue
+
+            messages: list[MessageDict] = tra["messages"]
+            if not messages:
+                continue
+
+            new_d = copy.copy(tra)
             messages = self._clean_trajectory(messages)
             new_d["messages"] = messages
-            new_d["total_steps"] = len(messages)
             new_d["final_output"] = self._desensitize_text(new_d["final_output"])
             x[output_key] = new_d
             rtn.append(x)

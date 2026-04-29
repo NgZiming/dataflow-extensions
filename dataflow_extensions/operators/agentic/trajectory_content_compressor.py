@@ -1,10 +1,11 @@
 import json
 import copy
 import pandas as pd
-from typing import Any, List, Dict
+from typing import Any, Optional
 
 from dataflow import get_logger
 from dataflow.core import OperatorABC
+from dataflow.core.llm_serving import MessageDict, TrajectoryDict
 from dataflow.utils.registry import OPERATOR_REGISTRY
 from dataflow.utils.storage import DataFlowStorage
 
@@ -23,7 +24,6 @@ class TrajectoryContentCompressor(OperatorABC):
         self,
         max_content_len: int = 2000,
         keep_len: int = 1000,
-        **kwargs,
     ):
         self.logger = get_logger()
         self.max_content_len = max_content_len
@@ -54,65 +54,62 @@ class TrajectoryContentCompressor(OperatorABC):
         )
         return truncated
 
-    def _compress_message(self, msg: Dict) -> Dict:
+    def _compress_message(self, msg: MessageDict) -> MessageDict:
         """递归压缩消息中的所有潜在长文本字段。"""
         # 使用深拷贝，彻底避免修改原输入数据的引用污染
         new_msg = copy.deepcopy(msg)
 
         # 1. 压缩 content
-        if "content" in new_msg and new_msg["content"]:
+        if new_msg["content"]:
             new_msg["content"] = self._compress_text(new_msg["content"])
 
-        # 2. 压缩 reasoning_content
-        if "reasoning_content" in new_msg and new_msg["reasoning_content"]:
-            new_msg["reasoning_content"] = self._compress_text(
-                new_msg["reasoning_content"]
-            )
+        if new_msg["thought"]:
+            new_msg["thought"] = self._compress_text(new_msg["thought"])
 
-        # 3. 压缩 tool_calls 中的 arguments
-        if "tool_calls" in new_msg and isinstance(new_msg["tool_calls"], list):
-            for call in new_msg["tool_calls"]:
-                if "function" in call and "arguments" in call["function"]:
-                    args = call["function"]["arguments"]
-                    try:
-                        # 尝试规范化 JSON 字符串，避免压缩时截断不一致
-                        args = json.dumps(json.loads(args), ensure_ascii=False)
-                    except:
-                        pass
-                    call["function"]["arguments"] = self._compress_text(args)
+        # 3. 压缩 tool_calls 中的 arguments:
+        for call in new_msg["tool_calls"]:
+            if "function" in call and "arguments" in call["function"]:
+                args = call["function"]["arguments"]
+                try:
+                    # 尝试规范化 JSON 字符串，避免压缩时截断不一致
+                    args = json.dumps(json.loads(args), ensure_ascii=False)
+                except:
+                    pass
+                call["function"]["arguments"] = self._compress_text(args)
 
         return new_msg
 
     def run_data_frame(
-        self, df: pd.DataFrame, input_trajectory_key: str, output_key: str
+        self,
+        df: pd.DataFrame,
+        input_trajectory_key: str,
+        output_key: str,
     ):
         rtn = []
         for x in df.to_dict(orient="records"):
-            trajectory_data = x.get(input_trajectory_key)
+            trajectory_data: Optional[TrajectoryDict] = x.get(
+                input_trajectory_key, None
+            )
             if trajectory_data is None:
-                x[output_key] = None
-                rtn.append(x)
                 continue
 
-            # 严格遵循标准包裹格式: {"messages": [...], ...}
-            if isinstance(trajectory_data, dict) and "messages" in trajectory_data:
-                messages = trajectory_data["messages"]
-                # 压缩消息
-                compressed_messages = [self._compress_message(m) for m in messages]
+            messages = trajectory_data["messages"]
+            # 压缩消息
+            compressed_messages = [self._compress_message(m) for m in messages]
 
-                # 保持原字典结构，仅替换 messages 内容
-                new_trajectory_data = trajectory_data.copy()
-                new_trajectory_data["messages"] = compressed_messages
-                x[output_key] = new_trajectory_data
-            else:
-                # 如果不符合标准包裹格式，则视为不可压缩或异常数据，原样返回
-                x[output_key] = trajectory_data
+            # 保持原字典结构，仅替换 messages 内容
+            new_trajectory_data = trajectory_data.copy()
+            new_trajectory_data["messages"] = compressed_messages
+            x[output_key] = new_trajectory_data
 
             rtn.append(x)
         return pd.DataFrame(rtn)
 
     def run(
-        self, storage: DataFlowStorage, input_trajectory_key: str, output_key: str
+        self,
+        storage: DataFlowStorage,
+        input_trajectory_key: str,
+        output_key: str,
     ) -> str:
         df = storage.read("dataframe")
         compressed_df = self.run_data_frame(df, input_trajectory_key, output_key)

@@ -31,7 +31,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: "s3://pedia-doc-ai/wuziming/seed-trajectory-synthesis/test/v0011/"
+    output_s3_path: "s3://pedia-doc-ai/wuziming/seed-trajectory-synthesis/test/v0013/"
     id_key: "warc_record_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
@@ -732,6 +732,7 @@ operators:
         input_metadata_key: "metadata"
         input_task_key: "synthesized_task"
         input_quality_key: "task_quality"
+        input_milestones_key: "milestones"
       output:
         output_id_key: "warc_record_id"
         output_category_key: "category"
@@ -739,6 +740,7 @@ operators:
         output_metadata_key: "metadata"
         output_task_key: "synthesized_task"
         output_quality_key: "task_quality"
+        output_milestones_key: "milestones"
 
 # ==================== Pipeline ====================
 pipeline:
@@ -748,8 +750,8 @@ pipeline:
     - "op_random_skills"
     - "op_task_synthesis"
     - "op_task_json_parser"
-    - "op_kept_skills"
     - "op_extract_for_milestone"
+    - "op_kept_skills"
     - "op_milestone_synthesis"
     - "op_milestone_json_parser"
     - "op_merge_milestones"

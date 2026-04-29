@@ -2,7 +2,7 @@ import copy
 import json
 import pandas as pd
 
-from typing import Any, List, Dict
+from typing import Any, List
 
 import jieba_fast
 
@@ -10,6 +10,7 @@ from tqdm import tqdm
 
 from dataflow import get_logger
 from dataflow.core import OperatorABC, LLMServingABC
+from dataflow.core.llm_serving import MessageDict, TrajectoryDict
 from dataflow.utils.registry import OPERATOR_REGISTRY
 from dataflow.utils.storage import DataFlowStorage
 
@@ -87,12 +88,12 @@ class SoftRefinementOperator(OperatorABC):
             resp = resp[:-3]
         return resp.strip()
 
-    def _build_prompt(self, chunk_messages: List[Dict]) -> str:
+    def _build_prompt(self, chunk_messages: List[MessageDict]) -> str:
         """构建分片精炼 Prompt。"""
         messages_str = json.dumps(chunk_messages, ensure_ascii=False, indent=2)
         return self.prompt_template.format(messages_str=messages_str)
 
-    def _split_trajectory(self, messages: List[Dict]) -> List[List[Dict]]:
+    def _split_trajectory(self, messages: List[MessageDict]) -> List[List[MessageDict]]:
         """使用基于 token 计数的滑动窗口将轨迹切分为 Chunk。
         优化：预计算所有消息的 token 长度以提升性能。
         """
@@ -149,10 +150,10 @@ class SoftRefinementOperator(OperatorABC):
 
     def _merge_chunks(
         self,
-        chunks_results: List[List[Dict]],
-        full_messages: List[Dict],
-        compressed_messages: List[Dict],
-    ) -> Dict[str, Any]:
+        chunks_results: List[List[MessageDict]],
+        full_messages: List[MessageDict],
+        compressed_messages: List[MessageDict],
+    ) -> dict[str, list[MessageDict]]:
         """合并分片结果，并分别从完整轨迹和压缩轨迹中还原内容。"""
         merged_ids = []
         seen_ids = set()
@@ -177,18 +178,14 @@ class SoftRefinementOperator(OperatorABC):
 
         return {"full": full_refined, "compressed": compressed_refined}
 
-    def _resolve_messages(self, trajectory_data: Any) -> Any:
+    def _resolve_messages(self, trajectory_data: TrajectoryDict) -> List[MessageDict]:
         """辅助函数：统一解析轨迹数据中的消息列表。"""
-        if isinstance(trajectory_data, dict):
-            if "messages" in trajectory_data:
-                return trajectory_data["messages"]
-            if "trajectory" in trajectory_data:
-                inner = trajectory_data["trajectory"]
-                return inner["messages"] if isinstance(inner, dict) else inner
-        return trajectory_data if isinstance(trajectory_data, list) else None
+        return trajectory_data["messages"]
 
     def _collect_chunks(
-        self, records: List[Dict], input_compressed_trajectory_key: str
+        self,
+        records: List[dict],
+        input_compressed_trajectory_key: str,
     ) -> tuple[List[str], List[tuple[int, int]]]:
         """1. 从所有记录中收集需要处理的轨迹分片。"""
         all_prompts = []
@@ -236,19 +233,19 @@ class SoftRefinementOperator(OperatorABC):
 
     def _finalize_records(
         self,
-        records: List[Dict],
+        records: List[dict],
         traj_chunk_results: List[List[tuple[int, List[str]]]],
         input_full_trajectory_key: str,
         input_compressed_trajectory_key: str,
         output_full_key: str,
         output_compressed_key: str,
-    ) -> List[Dict]:
+    ) -> List[dict]:
         """3. 根据保留 ID 集合还原完整和压缩的轨迹。"""
         for idx, x in enumerate(records):
             chunks_for_this_traj = traj_chunk_results[idx]
 
-            full_msgs = self._resolve_messages(x.get(input_full_trajectory_key))
-            comp_msgs = self._resolve_messages(x.get(input_compressed_trajectory_key))
+            full_msgs = self._resolve_messages(x[input_full_trajectory_key])
+            comp_msgs = self._resolve_messages(x[input_compressed_trajectory_key])
 
             if not chunks_for_this_traj or full_msgs is None or comp_msgs is None:
                 x[output_full_key] = []
