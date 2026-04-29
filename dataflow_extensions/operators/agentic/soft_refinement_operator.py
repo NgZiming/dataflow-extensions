@@ -109,18 +109,11 @@ class SoftRefinementOperator(OperatorABC):
             resp = resp[:-3]
         return resp.strip()
 
-    def _resolve_messages(self, trajectory_data: Any) -> Optional[List[MessageDict]]:
+    def _resolve_messages(
+        self, trajectory_data: TrajectoryDict
+    ) -> Optional[List[MessageDict]]:
         """统一解析轨迹数据中的消息列表。"""
-        if isinstance(trajectory_data, dict):
-            if "messages" in trajectory_data:
-                return trajectory_data["messages"]
-            if "trajectory" in trajectory_data:
-                inner = trajectory_data["trajectory"]
-                if isinstance(inner, dict) and "messages" in inner:
-                    return inner["messages"]
-        if isinstance(trajectory_data, list):
-            return trajectory_data
-        return None
+        return trajectory_data["messages"]
 
     def _build_prompt(
         self, messages: List[MessageDict], retrieval_points: Optional[Dict] = None
@@ -164,42 +157,39 @@ class SoftRefinementOperator(OperatorABC):
         """
         assert self.llm_serving is not None
 
-        records = df.to_dict(orient="records")
-
         # Step 1: 收集所有需要处理的轨迹
+        records = []
         all_prompts = []
         all_full_messages = []
         all_compressed_messages = []
         all_retrieval_points = []
 
-        for x in records:
+        for x in df.to_dict(orient="records"):
             # 解析压缩轨迹
             compressed_data = x.get(input_compressed_trajectory_key)
             if compressed_data is None:
                 continue
 
             compressed_messages = self._resolve_messages(compressed_data)
-            if (
-                not isinstance(compressed_messages, list)
-                or len(compressed_messages) == 0
-            ):
+            if not compressed_messages:
                 continue
 
             # 解析完整轨迹
             full_data = x.get(input_full_trajectory_key)
+            if not full_data:
+                continue
+
             full_messages = self._resolve_messages(full_data)
-            if not isinstance(full_messages, list) or len(full_messages) == 0:
-                # 如果完整轨迹缺失，使用压缩轨迹作为 fallback
-                full_messages = compressed_messages
+            if not full_messages:
+                continue
 
             # 解析检索点标注
-            retrieval_points = None
-            if input_retrieval_points_key:
-                retrieval_points = x.get(input_retrieval_points_key)
+            retrieval_points = x[input_retrieval_points_key]
 
             # 构建 prompt
             prompt = self._build_prompt(compressed_messages, retrieval_points)
 
+            records.append(x)
             all_prompts.append(prompt)
             all_full_messages.append(full_messages)
             all_compressed_messages.append(compressed_messages)
@@ -207,33 +197,19 @@ class SoftRefinementOperator(OperatorABC):
 
         # 如果没有需要处理的轨迹，直接返回
         if not all_prompts:
-            for x in records:
-                x[output_full_key] = x.get(input_full_trajectory_key)
-                x[output_compressed_key] = x.get(input_compressed_trajectory_key)
-            return pd.DataFrame(records)
+            return pd.DataFrame([])
 
         # Step 2: 批量调用 LLM
-        try:
-            self.logger.info(f"Batch refining {len(all_prompts)} trajectories...")
-            responses = self.llm_serving.generate_from_input(
-                user_inputs=all_prompts,
-                system_prompt=self.system_prompt,
-            )
-        except Exception as e:
-            self.logger.error(f"LLM batch refine failed: {e}")
-            for x in records:
-                x[output_full_key] = x.get(input_full_trajectory_key)
-                x[output_compressed_key] = x.get(input_compressed_trajectory_key)
-            return pd.DataFrame(records)
+        self.logger.info(f"Batch refining {len(all_prompts)} trajectories...")
+        responses = self.llm_serving.generate_from_input(
+            user_inputs=all_prompts,
+            system_prompt=self.system_prompt,
+        )
 
         # Step 3: 解析 LLM 响应并过滤轨迹
-        for idx, x in enumerate(records):
-            if idx >= len(responses):
-                continue
-
-            response = responses[idx]
-            full_messages = all_full_messages[idx]
-            compressed_messages = all_compressed_messages[idx]
+        for idx, (x, response, full_messages, compressed_messages) in enumerate(
+            zip(records, responses, all_full_messages, all_compressed_messages)
+        ):
 
             # 解析 JSON 响应
             try:
@@ -259,27 +235,15 @@ class SoftRefinementOperator(OperatorABC):
                 ]
 
                 # 构建输出
-                full_trajectory_data = x.get(input_full_trajectory_key)
-                if isinstance(full_trajectory_data, dict):
-                    output_full = full_trajectory_data.copy()
-                    output_full["messages"] = full_refined
-                    output_full["total_steps"] = len(full_refined)
-                else:
-                    output_full = {
-                        "messages": full_refined,
-                        "total_steps": len(full_refined),
-                    }
+                full_trajectory_data: TrajectoryDict = x[input_full_trajectory_key]
+                output_full: TrajectoryDict = full_trajectory_data.copy()
+                output_full["messages"] = full_refined
 
-                compressed_trajectory_data = x.get(input_compressed_trajectory_key)
-                if isinstance(compressed_trajectory_data, dict):
-                    output_compressed = compressed_trajectory_data.copy()
-                    output_compressed["messages"] = compressed_refined
-                    output_compressed["total_steps"] = len(compressed_refined)
-                else:
-                    output_compressed = {
-                        "messages": compressed_refined,
-                        "total_steps": len(compressed_refined),
-                    }
+                compressed_trajectory_data: TrajectoryDict = x[
+                    input_compressed_trajectory_key
+                ]
+                output_compressed = compressed_trajectory_data.copy()
+                output_compressed["messages"] = compressed_refined
 
                 x[output_full_key] = output_full
                 x[output_compressed_key] = output_compressed

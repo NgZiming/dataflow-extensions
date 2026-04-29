@@ -341,6 +341,31 @@ operators:
         input_milestones_key: "milestones"
         input_trajectory_id_key: "warc_record_id"
       output:
+        output_key: "retrieval_points_raw"
+
+  # ==========================================================================
+  # Stage 1.5.5: JSON 解析和验证
+  # ==========================================================================
+
+  op_retrieval_point_json_parser:
+    type: "JsonParseFilter"
+    params:
+      required_fields:
+        - "trajectory_id"
+        - "critical_message_ids"
+        - "retrieval_points"
+        - "reasoning_pattern_distribution"
+        - "pattern_diversity_score"
+      field_types:
+        trajectory_id: "str"
+        critical_message_ids: "list"
+        retrieval_points: "list"
+        reasoning_pattern_distribution: "dict"
+        pattern_diversity_score: "int"
+    keys:
+      input:
+        input_key: "retrieval_points_raw"
+      output:
         output_key: "retrieval_points_annotation"
 
   # ==========================================================================
@@ -351,8 +376,6 @@ operators:
     type: SoftRefinementOperator
     serving: qwen3_5_122b
     params:
-      max_tokens: 80000 # 目标：将轨迹压缩到 80k tokens
-      overlap_tokens: 2000 # 增加重叠，确保推理点不丢失
       system_prompt: "你是一个轨迹分析专家，负责精炼轨迹。已标注关键推理点，必须严格保留。"
       prompt_template: |
         你是一个轨迹分析专家，负责精炼轨迹以提取推理点。
