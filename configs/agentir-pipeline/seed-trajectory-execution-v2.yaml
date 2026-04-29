@@ -24,7 +24,7 @@ data_source:
   params:
     paths:
       [
-        "/data/wuziming/seed-trajectory-synthesis/test/v0013/step_00000012/pa\
+        "/data/wuziming/seed-trajectory-synthesis/test/v0014/step_00000013/pa\
           rt_00000001.jsonl",
       ]
     format_type: "jsonl"
@@ -36,7 +36,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-execution/test/v003/
+    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-execution/test/v004/
     id_key: "warc_record_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
@@ -89,11 +89,9 @@ operators:
       input:
         input_question_key: "synthesized_task.question"
         input_skills_key: "synthesized_task.target_skills"
-        input_file_contents_key: "file_contents"
       output:
         output_question_key: "question"
         output_skills_key: "skills"
-        output_file_contents_key: "file_contents"
 
   # ==========================================================================
   # Stage 1: 轨迹生成（Agent 执行 + Verifier 引导）
@@ -471,17 +469,15 @@ operators:
       input:
         input_id_key: "warc_record_id"
         input_category_key: "category"
-        input_text_key: "text"
-        input_metadata_key: "metadata"
-        input_task_key: "task"
+        input_milestones_key: "milestones"
+        input_task_key: "synthesized_task"
         input_trajectory_key: "training_format"
         input_retrieval_points_key: "retrieval_points_annotation"
         input_files_data_key: "file_contents"
       output:
         output_id_key: "warc_record_id"
         output_category_key: "category"
-        output_text_key: "text"
-        output_metadata_key: "metadata"
+        output_milestones_key: "milestones"
         output_task_key: "task"
         output_trajectory_key: "trajectory"
         output_retrieval_points_key: "retrieval_points_annotation"
@@ -496,6 +492,7 @@ pipeline:
     - "op_hard_cleaner"
     - "op_content_compressor"
     - "op_retrieval_point_annotator" # 在精炼之前标注关键推理点
+    - "op_retrieval_point_json_parser" # 解析推理点标注结果
     - "op_soft_refiner" # 利用标注结果强制保留关键推理轮次
     - "op_trajectory_format_converter"
     - "op_merge_outputs"

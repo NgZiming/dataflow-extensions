@@ -31,7 +31,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: "s3://pedia-doc-ai/wuziming/seed-trajectory-synthesis/test/v0013/"
+    output_s3_path: "s3://pedia-doc-ai/wuziming/seed-trajectory-synthesis/test/v0014/"
     id_key: "warc_record_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
@@ -720,6 +720,17 @@ operators:
   # Stage 8: 最终合并
   # ==========================================================================
 
+  op_assets_generator:
+    type: "FileContextGenerator"
+    serving: "qwen3_5_122b"
+    params: {}
+    keys:
+      input:
+        input_files_key: "files_to_read"
+        input_question_key: "question"
+      output:
+        output_key: "file_contents"
+
   op_final_merge:
     type: "NestExtractOperator"
     params:
@@ -733,6 +744,7 @@ operators:
         input_task_key: "synthesized_task"
         input_quality_key: "task_quality"
         input_milestones_key: "milestones"
+        input_file_contents_key: "file_contents"
       output:
         output_id_key: "warc_record_id"
         output_category_key: "category"
@@ -741,6 +753,7 @@ operators:
         output_task_key: "synthesized_task"
         output_quality_key: "task_quality"
         output_milestones_key: "milestones"
+        output_file_contents_key: "file_contents"
 
 # ==================== Pipeline ====================
 pipeline:
@@ -757,6 +770,7 @@ pipeline:
     - "op_merge_milestones"
     - "op_task_quality_filter"
     - "op_quality_json_parser"
+    - "op_assets_generator"
     - "op_final_merge"
   execution:
     partitions: 1
