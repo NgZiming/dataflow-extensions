@@ -22,7 +22,11 @@ metadata:
 data_source:
   type: "FileDataSource"
   params:
-    paths: [ "/workspace/part_00000001.jsonl" ]
+    paths:
+      [
+        "/data/wuziming/seed-trajectory-synthesis/test/v0013/step_00000012/pa\
+          rt_00000001.jsonl",
+      ]
     format_type: "jsonl"
 
 # ==================== 存储 ====================
@@ -32,7 +36,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-execution/en-cc-main-2024-30/part_00000001/v0002/
+    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-execution/test/v003/
     id_key: "warc_record_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
@@ -240,7 +244,7 @@ operators:
 
   op_hard_cleaner:
     type: HardCleaningOperator
-    params: # 使用默认配置：路径脱敏、剔除身份探测、消除冗余 I/O
+    params: {}
     keys:
       input:
         input_trajectory_key: "generated_trajectory"

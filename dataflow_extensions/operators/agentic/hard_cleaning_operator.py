@@ -26,9 +26,8 @@ class HardCleaningOperator(OperatorABC):
     4. 剔除重复检查:删除重复的 which/ls 可用性检查
     """
 
-    def __init__(self, config: dict | None = None):
+    def __init__(self):
         self.logger = get_logger()
-        self.config = config or {}
         # 身份探测文件列表
         self.identity_files = {
             "IDENTITY.md",
