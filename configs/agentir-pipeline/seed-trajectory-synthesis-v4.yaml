@@ -270,7 +270,7 @@ operators:
     serving: "qwen3_5_122b"
     params:
       system_prompt: "你是一个顶级的任务轨迹规划专家。你的目标是为一个给定的【智能体任务问题】设计一套递进的【里程碑
-        (Milestones)】，以支持 50 轮以上的长程对话执行。每个里程碑必须包含预期的检索点标注（AgentIR 对齐）。"
+        (Milestones)】，并生成每个里程碑的【用户对话脚本】，以支持 50 轮以上的长程自然对话执行。每个里程碑必须包含预期的检索点标注（AgentIR 对齐）和渐进式信息暴露的对话脚本。"
       prompt_template:
         type: "FormatStrPrompt"
         params:
@@ -285,7 +285,7 @@ operators:
             ---
 
             # 2. 规划要求 (Planning Requirements)
-            请根据上述任务，设计 3-5 个递进的里程碑 (Milestones)。
+            请根据上述任务，设计 3-5 个递进的里程碑 (Milestones)，并为每个里程碑生成【用户对话脚本】。
 
             ### ⚠️ 核心要求：target_skills 必须被合理分配到 milestones 中
             **不是每个 milestone 都必须使用技能，但所有 target_skills 必须至少在某个 milestone 中被显式调用！**
@@ -317,6 +317,60 @@ operators:
             - **验收标准**：提供客观的验收准则，使得 Verifier 可以明确判定该阶段是否 completed。
             - **线索引导**：明确指出在当前阶段需要从哪些资产文件中提取哪些关键线索 (required_clues)。
             - **技能绑定**：每个 milestone 应该有 `used_skills` 字段（可以为空数组表示总结/推理阶段）。
+            
+            ### ⚠️ 新增核心要求：用户对话脚本（User Dialogue Script）
+            **每个 milestone 必须包含 `user_dialogue` 字段，定义该阶段的渐进式对话流程。**
+            
+            1. **信息渐进暴露原则**：
+               - 用户**不能**一次性提供所有信息
+               - 每轮对话只暴露 30%-60% 的信息
+               - 关键数据（如金额、具体需求）需要在 Agent 主动询问后才逐步提供
+               - 例如：
+                 * Turn 1: "我想规划税务"（只暴露意图）
+                 * Turn 3: "我们是伦敦初创企业"（暴露部分背景）
+                 * Turn 5: "年营收 80 万，亏损状态"（暴露关键数据）
+            
+            2. **自然对话模拟**：
+               - 用户说话必须像真实用户，**禁止**出现"调用技能 X"、"执行 milestone 1"等机械表达
+               - 使用自然语言："我想了解一下..."、"这个是怎么回事？"、"能详细说说吗？"
+               - 模拟用户人格：非技术背景、有知识缺口、会主动追问
+            
+            3. **对话脚本结构**：
+               ```json
+               "user_dialogue": {
+                 "phase_name": "初始意图暴露阶段",
+                 "estimated_turns": "3-5 轮",
+                 "dialogue_script": [
+                   {
+                     "turn": 1,
+                     "user_message": "你好，我想咨询税务规划...",
+                     "exposed_info": ["任务领域"],
+                     "hidden_info": ["具体数据", "公司状态"],
+                     "trigger": "初始对话",
+                     "expected_agent_action": "询问公司基本情况"
+                   },
+                   {
+                     "turn": 2,
+                     "user_message": "我们是伦敦初创科技企业...",
+                     "trigger": "Agent 询问公司类型后",
+                     "exposed_info": ["地点", "行业"],
+                     "hidden_info": ["营收", "亏损状态"]
+                   },
+                   {
+                     "turn": 3,
+                     "user_message": "这是 2024 年财务数据...",
+                     "trigger": "Agent 请求财务数据后",
+                     "milestone_complete": true,
+                     "expected_agent_action": "分析数据，进入下一阶段"
+                   }
+                 ],
+                 "user_persona": {
+                   "communication_style": "非技术背景创业者，对税务不太熟悉",
+                   "typical_phrases": ["我想了解一下...", "这个是怎么回事？"],
+                   "avoid_phrases": ["请调用技能 X", "执行 milestone 1"]
+                 }
+               }
+               ```
 
             ### 3. 检索点预标注 (Retrieval Point Pre-annotation) - AgentIR 对齐
             **重要**：为每个 milestone 定义预期的检索点，这是 AgentIR 训练数据的关键部分。
@@ -366,56 +420,172 @@ operators:
               "milestones": [
                 {{
                   "stage": 1,
-                  "goal": "使用 finance-analyzer 技能读取 financial_data.json 并提取关键财务指标（营收、利润、现金流）",
-                  "success_criteria": "成功调用 finance-analyzer 技能，输出包含 5 个关键指标的 JSON 对象",
-                  "required_clues": ["financial_data.json 中的营收数据", "利润率", "现金流"],
-                  "used_skills": ["finance-analyzer"],  // ⚠️ 本阶段使用的技能（调用技能的 milestone 必填）
+                  "goal": "完成客户财务诊断，识别关键税务优化机会",
+                  "success_criteria": "成功分析公司财务数据，识别出 R&D Tax Relief 和 EIS/SEIS 的适用性",
+                  "required_clues": ["公司营收数据", "研发支出", "亏损状态"],
+                  "used_skills": ["fractional-cfo-playbook"],
+                  
+                  // ===== 新增：用户对话脚本 =====
+                  "user_dialogue": {{
+                    "phase_name": "初始意图暴露阶段",
+                    "estimated_turns": "3-5 轮",
+                    "dialogue_script": [
+                      {{
+                        "turn": 1,
+                        "user_message": "你好，我想咨询一下企业税务规划的事情，有什么可以优化的地方吗？",
+                        "exposed_info": ["任务领域：企业税务规划"],
+                        "hidden_info": ["公司具体情况", "财务数据", "优化目标"],
+                        "trigger": "初始对话",
+                        "expected_agent_action": "询问公司基本情况（行业、规模、地点）"
+                      }},
+                      {{
+                        "turn": 2,
+                        "user_message": "我们是一家位于伦敦的初创科技企业，做 AI 相关的，团队大概 20 人左右。",
+                        "exposed_info": ["地点：伦敦", "行业：科技/AI", "规模：20 人"],
+                        "hidden_info": ["营收数据", "亏损状态", "融资阶段"],
+                        "trigger": "Agent 询问公司基本信息后",
+                        "expected_agent_action": "询问财务数据（营收、利润、主要支出）"
+                      }},
+                      {{
+                        "turn": 3,
+                        "user_message": "2024 年营收大概 80 万英镑，不过我们是亏损状态...主要支出在研发和人力上。",
+                        "exposed_info": ["营收：£80 万", "状态：亏损", "主要支出：研发 + 人力"],
+                        "hidden_info": ["具体研发支出数额", "是否申请过 R&D Tax Relief"],
+                        "trigger": "Agent 询问财务数据后",
+                        "expected_agent_action": "询问研发支出细节"
+                      }},
+                      {{
+                        "turn": 4,
+                        "user_message": "研发支出...大概 15 万英镑左右吧。R&D Tax Relief 是什么？我们之前没申请过。",
+                        "exposed_info": ["研发支出：£15 万", "无 R&D Tax Relief 经验"],
+                        "milestone_complete": true,
+                        "trigger": "Agent 询问研发支出后",
+                        "expected_agent_action": "解释 R&D Tax Relief，进入 milestone 2"
+                      }}
+                    ],
+                    "user_persona": {{
+                      "communication_style": "非技术背景创业者，对税务不太熟悉",
+                      "typical_phrases": ["我想了解一下...", "这个是怎么回事？", "能详细说说吗？"],
+                      "avoid_phrases": ["请调用技能 X", "执行 milestone 1", "使用框架 Y"]
+                    }}
+                  }},
                   
                   // ===== AgentIR 对齐字段：expected_retrieval_point =====
                   "expected_retrieval_point": {{
                     "reasoning_pattern": "initial_exploration",
-                    "reasoning_template": "我需要读取 financial_data.json 文件，使用 finance-analyzer 技能提取关键指标...",
-                    "expected_query_features": ["financial_data.json", "营收", "利润"],
+                    "reasoning_template": "我需要了解客户的基本财务情况，才能给出税务规划建议...",
+                    "expected_query_features": ["公司类型", "营收规模", "行业"],
                     "oracle_reranker_context": {{
-                      "global_goal": "完整任务目标",
-                      "current_state": "初始状态，无先前发现",
-                      "expected_doc_features": ["权威来源", "时效性标记", "具体数值"]
+                      "global_goal": "完成企业税务规划诊断",
+                      "current_state": "初始状态，仅知道用户想规划税务",
+                      "expected_doc_features": ["企业财务数据", "行业基准"]
                     }}
                   }}
                 }},
                 {{
                   "stage": 2,
-                  "goal": "基于 Stage 1 的财务指标，使用 startup-financial-model 技能构建三种场景的预测模型",
-                  "success_criteria": "成功调用 startup-financial-model 技能，生成包含乐观/中性/悲观三种场景的财务预测 JSON 文件",
-                  "required_clues": ["Stage 1 提取的营收数据", "行业增长率", "成本结构"],
-                  "used_skills": ["startup-financial-model"],  // ⚠️ 本阶段使用的技能
+                  "goal": "基于 Stage 1 的诊断结果，设计具体的税务优化策略",
+                  "success_criteria": "成功制定包含 R&D Tax Relief 和 EIS/SEIS 的税务优化方案",
+                  "required_clues": ["R&D Tax Relief 适用性", "EIS/SEIS 资格"],
+                  "used_skills": ["fractional-cfo-playbook"],
+                  
+                  "user_dialogue": {{
+                    "phase_name": "方案设计与验证阶段",
+                    "estimated_turns": "8-12 轮",
+                    "dialogue_script": [
+                      {{
+                        "turn": 1,
+                        "user_message": "明白了，那 R&D Tax Relief 具体能帮我们省多少钱？",
+                        "exposed_info": ["对 R&D Tax Relief 感兴趣"],
+                        "hidden_info": ["具体期望节省金额"],
+                        "trigger": "Agent 解释 R&D Tax Relief 后",
+                        "expected_agent_action": "计算具体节省金额"
+                      }},
+                      {{
+                        "turn": 2,
+                        "user_message": "15 万研发支出能省大概 2-3 万？这个听起来不错。那 EIS 是什么？",
+                        "exposed_info": ["接受 R&D Tax Relief 方案"],
+                        "hidden_info": ["融资计划细节"],
+                        "trigger": "Agent 给出 R&D Tax Relief 估算后",
+                        "expected_agent_action": "解释 EIS/SEIS 政策"
+                      }},
+                      {{
+                        "turn": 3,
+                        "user_message": "我们正在准备 A 轮融资...EIS 对投资人有税收优惠？这倒是个卖点。",
+                        "exposed_info": ["融资阶段：A 轮"],
+                        "milestone_complete": true,
+                        "trigger": "Agent 解释 EIS 后",
+                        "expected_agent_action": "整合方案，进入 milestone 3"
+                      }}
+                    ],
+                    "user_persona": {{
+                      "communication_style": "关注实际收益的创业者，对融资有需求",
+                      "typical_phrases": ["能省多少钱？", "这个听起来不错", "对我们有帮助吗？"],
+                      "avoid_phrases": ["调用技能", "执行阶段 2"]
+                    }}
+                  }},
                   
                   "expected_retrieval_point": {{
                     "reasoning_pattern": "hypothesis_testing",
-                    "reasoning_template": "在 Stage 1 我发现了营收为 X 亿元，现在我需要验证在三种场景下的财务表现...",
-                    "expected_query_features": ["场景预测", "财务模型"],
+                    "reasoning_template": "在 Stage 1 我发现了 R&D 支出 15 万，现在我需要验证 R&D Tax Relief 和 EIS 的具体收益...",
+                    "expected_query_features": ["R&D Tax Relief 计算", "EIS 政策细节"],
                     "oracle_reranker_context": {{
-                      "global_goal": "完整任务目标",
-                      "current_state": "已有 Stage 1 的财务指标：营收 X 亿元，利润率 Y%",
-                      "expected_doc_features": ["预测模型", "场景分析", "财务假设"]
+                      "global_goal": "完成企业税务规划诊断",
+                      "current_state": "已知营收£80 万，亏损，研发支出£15 万",
+                      "expected_doc_features": ["R&D Tax Relief 政策", "EIS/SEIS 指南"]
                     }}
                   }}
                 }},
                 {{
                   "stage": 3,
-                  "goal": "综合 Stage 1 和 Stage 2 的结果，形成最终税务规划建议",
-                  "success_criteria": "输出一份包含具体建议的 Markdown 报告，整合财务分析和模型预测",
-                  "required_clues": ["Stage 1 的财务指标", "Stage 2 的三种场景预测"],
-                  "used_skills": [],  // ⚠️ 总结性 milestone，不直接调用技能
+                  "goal": "综合所有信息，形成最终税务规划建议并制定实施计划",
+                  "success_criteria": "输出一份包含具体步骤和预期收益的税务规划报告",
+                  "required_clues": ["完整方案", "实施时间表"],
+                  "used_skills": [],
+                  
+                  "user_dialogue": {{
+                    "phase_name": "方案整合与确认阶段",
+                    "estimated_turns": "5-8 轮",
+                    "dialogue_script": [
+                      {{
+                        "turn": 1,
+                        "user_message": "这个方案听起来不错，具体要怎么实施呢？",
+                        "exposed_info": ["接受方案"],
+                        "hidden_info": ["实施顾虑"],
+                        "trigger": "Agent 展示完整方案后",
+                        "expected_agent_action": "提供实施步骤"
+                      }},
+                      {{
+                        "turn": 2,
+                        "user_message": "需要提交什么材料？会不会很麻烦？",
+                        "exposed_info": ["关注实施复杂度"],
+                        "hidden_info": ["时间约束"],
+                        "trigger": "Agent 说明实施步骤后",
+                        "expected_agent_action": "解释材料要求和时间线"
+                      }},
+                      {{
+                        "turn": 3,
+                        "user_message": "好的，那我们先从 R&D Tax Relief 开始吧。能帮我整理一下需要的材料清单吗？",
+                        "milestone_complete": true,
+                        "trigger": "Agent 解释实施细节后",
+                        "expected_agent_action": "输出材料清单和报告"
+                      }}
+                    ],
+                    "user_persona": {{
+                      "communication_style": "务实，关注实施细节",
+                      "typical_phrases": ["具体怎么做？", "会不会很麻烦？", "需要什麼材料？"],
+                      "avoid_phrases": ["生成报告", "完成任务"]
+                    }}
+                  }},
                   
                   "expected_retrieval_point": {{
                     "reasoning_pattern": "gap_identification",
-                    "reasoning_template": "我已经有了财务指标和预测模型，现在需要整合这些信息形成综合建议...",
-                    "expected_query_features": ["综合报告", "建议"],
+                    "reasoning_template": "我已经有了 R&D Tax Relief 和 EIS 的方案，现在需要整合成可执行的实施计划...",
+                    "expected_query_features": ["实施步骤", "材料清单"],
                     "oracle_reranker_context": {{
-                      "global_goal": "完整任务目标",
-                      "current_state": "已有 Stage 1 的财务指标和 Stage 2 的预测模型",
-                      "expected_doc_features": ["综合报告", "建议", "对比分析"]
+                      "global_goal": "完成企业税务规划诊断",
+                      "current_state": "已有 R&D Tax Relief 和 EIS 方案",
+                      "expected_doc_features": ["实施指南", "材料清单模板"]
                     }}
                   }}
                 }}

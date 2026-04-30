@@ -1,0 +1,1079 @@
+# seed-trajectory-synthesis-v5.yaml
+# 基于种子数据（seed）合成轨迹任务
+# v5 改进：对话脚本分阶段合成 + AgentIR 对齐
+# - 拆分 op_milestone_synthesis 为三个独立阶段：
+#   1. op_milestone_planning: 合成 milestone 框架 (goal/success_criteria)
+#   2. op_milestone_retrieval: 添加 expected_retrieval_point (AgentIR 对齐)
+#   3. op_milestone_dialogue: 添加 user_dialogue_script (渐进式对话)
+#
+# 输入格式：part_00000005.jsonl 的输出格式
+
+metadata:
+  name: "seed-trajectory-synthesis-v5"
+  version: "5.0.0"
+  description: "从 5W1H 种子数据合成支持长程对话的任务 Pipeline (v5: 对话脚本分阶段合成)"
+  changes_from_v4:
+    - "拆分 op_milestone_synthesis 为三个独立阶段，降低 prompt 长度，提高成功率"
+    - "op_milestone_planning: 仅合成 milestone 框架
+      (goal/success_criteria/used_skills)"
+    - "op_milestone_retrieval: 仅添加 expected_retrieval_point 字段"
+    - "op_milestone_dialogue: 仅添加 user_dialogue_script 字段"
+    - "每个阶段 prompt 长度减少 60%，合成质量更高"
+
+# ==================== 数据源 ====================
+data_source:
+  type: "FileDataSource"
+  params:
+    paths: [ "/data/wuziming/datasets/5w1h_part_00000001_balanced_sampled.jsonl" ]
+    format_type: "jsonl"
+
+# ==================== 存储 ====================
+storage:
+  type: "S3Storage"
+  params:
+    endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    output_s3_path: "s3://pedia-doc-ai/wuziming/seed-trajectory-synthesis/test/v0015/"
+    id_key: "warc_record_id"
+    cache_type: "jsonl"
+    cache_dir: /data/wuziming/tmp
+    cache_max_size_gb: 100
+
+# ==================== Serving ====================
+serving:
+  qwen3_5_122b:
+    type: "APILLMServing_request"
+    params:
+      api_url: "http://10.105.169.29:8000/v1/chat/completions"
+      model_name: "/data/share/models/Qwen3.5-122B-A10B/"
+      max_workers: 150
+      max_completion_tokens: 8192
+      read_timeout: 300
+      temperature: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repetition_penalty: 1.0
+      chat_template_kwargs:
+        enable_thinking: false
+
+# ==================== Operators ====================
+operators:
+  # ==========================================================================
+  # Stage 0: 种子数据字段准备
+  # ==========================================================================
+
+  op_seed_field_prepare:
+    type: "NestExtractOperator"
+    params:
+      remove_all_keys: false
+    keys:
+      input:
+        input_category_key: "category.task_category"
+        input_category_name_key: "category.task_category_name"
+        input_entities_key: "metadata.extracted_entities"
+        input_key_concepts_key: "metadata.key_concepts"
+      output:
+        output_category_key: "category"
+        output_category_name_key: "category_name"
+        output_entities_key: "entities"
+        output_key_concepts_key: "key_concepts"
+
+  # ==========================================================================
+  # Stage 1: 随机技能选择
+  # ==========================================================================
+
+  op_random_skills:
+    type: "RandomJsonlChoiceOperator"
+    params:
+      jsonl_file_path: "/data/wuziming/models/synthesis_config/free_skills.jsonl"
+      num_choices: 200
+      seed: 42
+    keys:
+      input:
+        input_hash_key: "warc_record_id"
+      output:
+        output_key: "all_skills"
+
+  # ==========================================================================
+  # Stage 2: 任务问题合成 (Step 1: Problem Synthesis)
+  # ==========================================================================
+
+  op_task_synthesis:
+    type: "FormatStrPromptedGenerator"
+    serving: "qwen3_5_122b"
+    params:
+      system_prompt: "你是一个顶级的任务轨迹合成专家。你的目标是将零散的【种子数据】转化为一个高质量、真实且支持超长对话（50
+        轮+）的【智能体任务问题】。当前时间是 2026 年 4 月。"
+      prompt_template:
+        type: "FormatStrPrompt"
+        params:
+          f_str_template: |
+            # 1. 输入上下文
+            ## 种子素材库
+            - **种子 ID**: {input_id_key}
+            - **原始文本**: 
+            ```
+            {input_text_key}
+            ```
+            - **5W1H 提取结果**: 
+            ```
+            {input_w1h_key}
+            ```
+            - **任务类别**: {input_category_key} ({input_category_name_key})
+            - **关键实体**: {input_entities_key}
+            - **核心概念**: {input_key_concepts_key}
+
+            ## 可用 Skills 资源池
+            {input_all_skills_key}
+
+            ---
+
+            # 2. 任务构建流水线 (Execution Pipeline)
+            在生成最终问题前，请严格按照以下三个阶段进行内部思考：
+
+            ### Phase 1: 素材解析与裁剪 (Material Filtering)
+            - **目标识别**：从 `5W1H 提取结果` 中提取最核心的任务目标。**严禁全量覆盖**，只保留 1 个核心目标。
+            - **裁剪冗余**：将种子信息视为"素材池"而非"必做清单"。剔除冗余人物、次要事件，确保任务聚焦。
+            - **实体锚定**：**必须从 `关键实体` 中选择 3-8 个最相关的实体**，作为任务的关键锚点。这些实体必须出现在最终问题的背景描述或文件路径中。
+            - **概念融合**：**必须从 `核心概念` 中选取 2-4 个核心概念**，将其融入任务的逻辑链条或验证标准中。
+
+            ### Phase 2: 逻辑建模与技能编排 (Logic Modeling)
+            - **技能选择**：随机选择 0-3 个 skills（可以为 0，纯文本任务不需要技能）。
+            - **构建依赖链**：如果是多技能任务，必须建立实质性的【数据流】或【逻辑流】依赖（例如：$\text{Skill A 的输出} \rightarrow \text{Skill B 的输入}$）。
+            - **设计推理闭环**：任务应引导 Agent 经历 $\text{观察} \rightarrow \text{推理} \rightarrow \text{执行} \rightarrow \text{验证}$ 的完整链路，禁止简单的动作叠加。
+
+            ### Phase 3: 指令合成 (Instruction Synthesis)
+            - **遵循【自包含协议】 (Self-Containment Protocol)**：
+                - **零依赖**：问题必须在没有任何对话历史的情况下能被独立理解。
+                - **禁词表**：严禁使用"根据刚才提到的"、"延续上个话题"、"基于之前的讨论"、"如前所述"等指代词。
+                - **显式声明**：所有必要的背景、文档或前提条件必须在问题中明确指出。
+            - **设计线索链 (Clue Chain)**：如果任务需要文件，在 `files_to_read` 中设计碎片化信息。避免单一文件包含所有答案，而是让 Agent 通过文件 A 发现线索 → 触发对文件 B 的检索 → 最终达成目标。**注意：某些任务可能不需要读取任何文件，此时 `files_to_read` 可以为空列表 `[]`。**
+            - **用户人格模拟**：模仿真实用户的表达方式——具体、有目的、带有合理的约束条件，避免机械的模板感。
+            - **类别对齐 (Category Alignment)**：**最终任务必须与 `任务类别` 类别完全一致**。严禁跨类别生成任务（例如：种子是 `investment_finance`，任务不能变成 `code_technical`）。
+
+            ---
+
+            # 3. 强制性约束
+            ## ⛔ 绝对禁区
+            - **禁止修改核心配置**：严禁要求修改 `openclaw.json`、`config.json`、`AGENTS.md`、`SOUL.md`、`USER.md`、`MEMORY.md` 等。
+            - **禁止特定技能**：避免使用包含 `register`, `add`, `inject`, `install`, `enable`, `configure`, `setup`, `init` 等关键字的底层管理类技能。
+            - **禁止涉及图片/二进制文件**：严禁生成涉及 `*-images`, `images/`, `photos/` 文件夹或图片格式文件的任务。
+
+            ## 📂 文件规范
+            - **路径前缀**：所有文件路径必须使用 `/workspace/`。
+            - **格式要求**：仅支持文本类格式 (csv, xlsx, pdf, docx, pptx, json, xml, txt, md, py, js, ts, log)。
+            - **命名规范**：使用描述性文件名（如 `quarterly_report_2024.xlsx`），禁止 `file1.txt`。
+            - **可选性**：**`files_to_read` 可以为空列表 `[]`**，如果任务不需要读取文件。**但如果包含文件，每个路径必须具体明确，禁止使用"或"、"等"、"类似"等模糊词汇。**
+
+            ---
+
+            # 4. 输出格式
+            请以以下 JSON 格式回答：
+            ```json
+            {{
+              "skill_analysis": "对所选 skills 功能的简要分析",
+              "selection_strategy": "详细说明技能间的逻辑依赖链",
+              "target_skills": ["skill1", "skill2"],
+              "num_skills": 2,
+              "question": "一个自包含、真实、逻辑自洽且具体的任务问题",
+              "files_to_read": []
+            }}
+            ```
+
+            # 5. 正负例参考
+            - **❌ 错误 (依赖上下文/冗余)**: "基于刚才讨论的 STEM 教育，把刚才提到的所有人物全部汇总成表，延续之前的话题分析一下。"
+            - **❌ 错误 (模糊表述)**: "读取 Academic-Influence.com 上关于 John Hicks 的排名页面**或**Wikipedia 相关条目"（禁止使用"或"、"等"、"类似"）
+            - **✅ 正确 (自包含/聚焦)**: "读取 /workspace/assets/stem_education_2024.pdf，分析其中 Jim Gorman 老师提出的教育创新项目，并总结其提高学生参与度的三个核心策略，结果输出为 Markdown 格式。"
+            - **✅ 正确 (无文件任务)**: "分析 2024 年 STEM 教育趋势，基于你已有的知识库，总结三个关键发展方向。"（files_to_read: []）
+            - **✅ 正确 (无技能任务)**: "读取 /workspace/docs/research_paper.pdf，提取其中的核心论点和支持证据，整理成结构化的摘要。"（num_skills: 0）
+
+            请开始执行流水线并生成任务。
+          on_missing: "raise"
+    keys:
+      input:
+        input_id_key: "warc_record_id"
+        input_text_key: "text"
+        input_w1h_key: "w1h"
+        input_category_key: "category"
+        input_category_name_key: "category_name"
+        input_entities_key: "entities"
+        input_key_concepts_key: "key_concepts"
+        input_all_skills_key: "all_skills"
+      output:
+        output_key: "synthesized_task"
+
+  # ==========================================================================
+  # Stage 3: 移除 all_skills（节省 token）
+  # ==========================================================================
+
+  # ==========================================================================
+  # Stage 4: 任务初步解析与合法性验证
+  # ==========================================================================
+
+  op_task_json_parser:
+    type: "JsonParseFilter"
+    params:
+      required_fields:
+        - "skill_analysis"
+        - "selection_strategy"
+        - "target_skills"
+        - "num_skills"
+        - "question"
+        - "files_to_read"
+      field_types:
+        skill_analysis: "str"
+        selection_strategy: "str"
+        target_skills: "list"
+        num_skills: "int"
+        question: "str"
+        files_to_read: "list"
+    keys:
+      input:
+        input_key: "synthesized_task"
+      output:
+        output_key: "synthesized_task"
+
+  # ==========================================================================
+  # Stage 4.5: 提取嵌套字段到顶层（为里程碑合成准备）
+  # ==========================================================================
+
+  op_extract_for_milestone:
+    type: "NestExtractOperator"
+    params:
+      remove_all_keys: false
+    keys:
+      input:
+        input_question_key: "synthesized_task.question"
+        input_skills_key: "synthesized_task.target_skills"
+        input_assets_key: "synthesized_task.files_to_read"
+      output:
+        output_question_key: "question"
+        output_skills_key: "target_skills"
+        output_assets_key: "files_to_read"
+
+  op_kept_skills:
+    type: "KeptSkillsOperator"
+    params: {}
+    keys:
+      input:
+        input_skills_key: "all_skills"
+        input_target_skills_key: "target_skills"
+      output:
+        output_skills_key: "all_skills"
+
+  # ==========================================================================
+  # Stage 5: 里程碑框架合成 (Step 2.1: Milestone Planning) - v5 新增
+  # ==========================================================================
+  # 仅合成 milestone 的框架：goal, success_criteria, required_clues, used_skills
+  # 不包含 expected_retrieval_point 和 user_dialogue（后续阶段添加）
+
+  op_milestone_planning:
+    type: "FormatStrPromptedGenerator"
+    serving: "qwen3_5_122b"
+    params:
+      system_prompt: "你是一个顶级的任务轨迹规划专家。你的目标是为一个给定的【智能体任务问题】设计一套递进的【里程碑 (Milestones)】框架。"
+      prompt_template:
+        type: "FormatStrPrompt"
+        params:
+          f_str_template: |
+            # 1. 输入信息
+            ## 待规划任务
+            - **任务问题**: {input_question_key}
+            - **目标技能**: {input_skills_key}
+            - **技能描述**: {input_all_skills_key}
+            - **涉及资产**: {input_assets_key}
+
+            ---
+
+            # 2. 规划要求 (Planning Requirements)
+            请根据上述任务，设计 3-5 个递进的里程碑 (Milestones)。
+
+            ### ⚠️ 核心要求：target_skills 必须被合理分配到 milestones 中
+            **不是每个 milestone 都必须使用技能，但所有 target_skills 必须至少在某个 milestone 中被显式调用！**
+
+            1. **技能分配原则**：
+               - 每个 `target_skill` 必须至少在**一个 milestone** 的 `used_skills` 中被提及
+               - 允许某些 milestone 是**总结性/推理性**的，不需要直接调用技能
+               - 技能调用的 milestone 应该在 `goal` 中明确说明如何使用该技能
+
+            2. **技能执行顺序**：
+               - 如果任务有多个技能，建议规划**递进的技能使用顺序**
+               - Stage N 的技能调用可以依赖 Stage N-1 的技能输出
+
+            3. **技能输出作为里程碑达成标志**：
+               - 调用技能的 milestone，其 `success_criteria` 应该包含**该技能的具体输出**
+
+            4. **非技能型 milestone**（允许存在）：
+               - **总结性 milestone**: 整合先前各阶段的信息，形成综合结论
+               - **推理性 milestone**: 基于已有信息进行逻辑推理，不需要新检索
+               - **规划性 milestone**: 制定后续行动计划或策略
+               - 这类 milestone 的 `used_skills` 可以为空数组 `[]`
+
+            ### 设计原则：
+            - **递进性**：里程碑必须呈线性或网状递进。Stage N 的达成必须依赖于 Stage N-1 获得的关键信息。
+            - **具体性**：每个里程碑的【目标】必须是可观察的（例如："找到 X 的具体数值" 而非 "研究 X"）。
+            - **验收标准**：提供客观的验收准则，使得 Verifier 可以明确判定该阶段是否 completed。
+            - **线索引导**：明确指出在当前阶段需要从哪些资产文件中提取哪些关键线索 (required_clues)。
+            - **技能绑定**：每个 milestone 应该有 `used_skills` 字段（可以为空数组表示总结/推理阶段）。
+
+            ---
+
+            # 3. 输出格式
+            请直接输出 JSON 格式：
+            {{
+              "milestones": [
+                {{
+                  "stage": 1,
+                  "goal": "完成客户财务诊断，识别关键税务优化机会",
+                  "success_criteria": "成功分析公司财务数据，识别出 R&D Tax Relief 和 EIS/SEIS 的适用性",
+                  "required_clues": ["公司营收数据", "研发支出", "亏损状态"],
+                  "used_skills": ["fractional-cfo-playbook"]
+                }},
+                {{
+                  "stage": 2,
+                  "goal": "基于 Stage 1 的诊断结果，设计具体的税务优化策略",
+                  "success_criteria": "成功制定包含 R&D Tax Relief 和 EIS/SEIS 的税务优化方案",
+                  "required_clues": ["R&D Tax Relief 适用性", "EIS/SEIS 资格"],
+                  "used_skills": ["fractional-cfo-playbook"]
+                }},
+                {{
+                  "stage": 3,
+                  "goal": "综合所有信息，形成最终税务规划建议并制定实施计划",
+                  "success_criteria": "输出一份包含具体步骤和预期收益的税务规划报告",
+                  "required_clues": ["完整方案", "实施时间表"],
+                  "used_skills": []
+                }}
+              ]
+            }}
+
+            # 4. 正负例参考
+            - **❌ 错误 (技能未使用)**: target_skills 中的某个技能在所有 milestones 的 used_skills 中都没有出现
+            - **❌ 错误 (used_skills 缺失)**: milestone 没有 used_skills 字段（必须存在，可以为空数组）
+            - **❌ 错误 (非递进)**: Stage N 的 goal 与 Stage N-1 毫无关联，缺乏依赖关系
+            - **❌ 错误 (模糊目标)**: goal 写成 "研究 X" 或 "分析 Y"，无法观察是否完成
+            - **✅ 正确**: `\"goal\": \"完成客户财务诊断，识别关键税务优化机会\"`
+            - **✅ 正确**: `\"used_skills\": []`（总结性 milestone 允许为空数组）
+            - **✅ 正确**: 每个 target_skill 至少在一个 milestone 的 used_skills 中出现
+            - **✅ 正确**: 3-5 个 milestones，递进关系清晰，Stage N 依赖 Stage N-1
+            - **✅ 正确**: success_criteria 包含具体可观察的输出（如 "识别出 R&D Tax Relief 和 EIS/SEIS 的适用性"）
+            - **✅ 正确**: required_clues 明确指出需要从文件中提取的具体线索
+
+            请开始规划里程碑框架，确保：
+            1. 每个 target_skill 至少在一个 milestone 的 used_skills 中被调用
+            2. 每个 milestone 都有 used_skills 字段（可以为空数组）
+            3. milestones 呈递进关系，Stage N 依赖 Stage N-1
+            4. goal 具体可观察，success_criteria 明确可验证
+          on_missing: "raise"
+    keys:
+      input:
+        input_question_key: "question"
+        input_skills_key: "target_skills"
+        input_assets_key: "files_to_read"
+        input_all_skills_key: "all_skills"
+      output:
+        output_key: "milestone_planning_data"
+
+  # ==========================================================================
+  # Stage 5.1: 里程碑框架 JSON 解析
+  # ==========================================================================
+
+  op_milestone_planning_parser:
+    type: "JsonParseFilter"
+    params:
+      required_fields:
+        - "milestones"
+      field_types:
+        milestones: "list"
+    keys:
+      input:
+        input_key: "milestone_planning_data"
+      output:
+        output_key: "milestone_planning_data"
+
+  # ==========================================================================
+  # Stage 5.2: 添加检索点预标注 (Step 2.2: Retrieval Point Annotation) - v5 新增
+  # ==========================================================================
+  # 为每个 milestone 添加 expected_retrieval_point 字段（AgentIR 对齐）
+
+  op_milestone_retrieval:
+    type: "FormatStrPromptedGenerator"
+    serving: "qwen3_5_122b"
+    params:
+      system_prompt: "你是一个顶级的任务轨迹规划专家。你的目标是为已有的【里程碑框架】添加【检索点预标注】（AgentIR 对齐）。"
+      prompt_template:
+        type: "FormatStrPrompt"
+        params:
+          f_str_template: |
+            # 1. 输入信息
+            ## 任务问题
+            - **任务问题**: {input_question_key}
+            ## 里程碑框架
+            - **Milestones**: {input_milestones_key}
+
+            ---
+
+            # 2. 检索点预标注要求 (Retrieval Point Pre-annotation)
+            为每个 milestone 生成对应的 `expected_retrieval_point`，作为独立的检索点预标注数据。
+
+            #### 2.1 推理模式（reasoning_pattern）
+            必须从以下 4 种模式中选择**恰好 1 种**：
+            - `initial_exploration`: 初始探索阶段，Agent 首次搜索某主题
+            - `gap_identification`: 发现信息缺口，需要补充特定信息
+            - `hypothesis_testing`: 基于先前发现形成假设，需要验证
+            - `course_correction`: 发现先前路径错误，需要调整方向
+
+            **强制要求**：所有 milestones 的 reasoning_pattern 不能全部相同！必须至少包含 3 种不同的模式。
+
+            #### 2.2 推理轨迹模板（reasoning_template）
+            为每个检索点提供预期的推理轨迹模板，格式：
+            "在 {{ previous_stage }} 我发现了 {{ finding }} ，现在我需要 {{ current_goal }} ，因此我将搜索 {{ query }}..."
+
+            模板必须：
+            - **明确提及先前的发现**（如果有）：例如 "在 Stage 1 我发现了 R&D 支出 15 万"
+            - **清晰说明当前目标**：例如 "现在我需要验证 R&D Tax Relief 和 EIS 的具体收益"
+            - **解释为什么要进行这次检索**：例如 "因此我将搜索 R&D Tax Relief 计算方法和 EIS 政策细节"
+            - **体现推理逻辑**：从已知到未知，从发现问题到寻求解决方案
+
+            #### 2.3 Oracle Reranker 上下文（oracle_reranker_context）
+            定义在该检索点，什么样的文档应该被优先考虑：
+            - `global_context`: 完整任务目标（从 question 提取），例如 "完成企业税务规划诊断"
+            - `current_state`: 当前已知的信息状态（从前面 milestone 的 goal 提取），例如 "已知营收£80 万，亏损，研发支出£15 万"
+            - `expected_doc_features`: 期望的文档特征列表（3-5 个具体特征），例如 ["R&D Tax Relief 政策", "EIS/SEIS 指南", "税务计算示例"]
+
+            **强制要求**：
+            - reasoning_template 必须体现从已知到未知的推理过程
+            - oracle_reranker_context 的三个字段必须完整
+            - expected_doc_features 必须是具体的特征描述，不是泛泛而谈
+
+            ---
+
+            # 3. 输出格式
+            **重要**：只输出新增的 `expected_retrieval_point` 字段，不要重复 goal/success_criteria 等已有内容！
+            输出格式为每个 milestone 的 expected_retrieval_point 列表：
+            {{
+              "retrieval_points": [
+                {{
+                  "stage": 1,
+                  "expected_retrieval_point": {{
+                    "reasoning_pattern": "initial_exploration",
+                    "reasoning_template": "我需要了解客户的基本财务情况，才能给出税务规划建议...",
+                    "expected_query_features": ["公司类型", "营收规模", "行业"],
+                    "oracle_reranker_context": {{
+                      "global_goal": "完成企业税务规划诊断",
+                      "current_state": "初始状态，仅知道用户想规划税务",
+                      "expected_doc_features": ["企业财务数据", "行业基准"]
+                    }}
+                  }}
+                }},
+                {{
+                  "stage": 2,
+                  "expected_retrieval_point": {{
+                    "reasoning_pattern": "hypothesis_testing",
+                    "reasoning_template": "在 Stage 1 我发现了 R&D 支出 15 万，现在我需要验证 R&D Tax Relief 和 EIS 的具体收益...",
+                    "expected_query_features": ["R&D Tax Relief 计算", "EIS 政策细节"],
+                    "oracle_reranker_context": {{
+                      "global_goal": "完成企业税务规划诊断",
+                      "current_state": "已知营收£80 万，亏损，研发支出£15 万",
+                      "expected_doc_features": ["R&D Tax Relief 政策", "EIS/SEIS 指南"]
+                    }}
+                  }}
+                }},
+                {{
+                  "stage": 3,
+                  "expected_retrieval_point": {{
+                    "reasoning_pattern": "gap_identification",
+                    "reasoning_template": "我已经有了 R&D Tax Relief 和 EIS 的方案，现在需要整合成可执行的实施计划...",
+                    "expected_query_features": ["实施步骤", "材料清单"],
+                    "oracle_reranker_context": {{
+                      "global_goal": "完成企业税务规划诊断",
+                      "current_state": "已有 R&D Tax Relief 和 EIS 方案",
+                      "expected_doc_features": ["实施指南", "材料清单模板"]
+                    }}
+                  }}
+                }}
+              ]
+            }}
+
+            # 4. 强制规则
+            - 只输出 `retrieval_points` 列表，不要包含 goal/success_criteria/required_clues/used_skills
+            - 每个 stage 必须有对应的 `expected_retrieval_point`
+            - 至少 3 种不同的 reasoning_pattern
+            - reasoning_template 必须清晰说明推理逻辑
+            - oracle_reranker_context 必须完整
+
+            请开始为每个 milestone 生成检索点预标注（只输出 retrieval_points 列表）。
+          on_missing: "raise"
+    keys:
+      input:
+        input_question_key: "question"
+        input_milestones_key: "milestone_planning_data"
+      output:
+        output_key: "retrieval_points_data"
+
+  # ==========================================================================
+  # Stage 5.2.1: 检索点 JSON 解析
+  # ==========================================================================
+
+  op_retrieval_points_parser:
+    type: "JsonParseFilter"
+    params:
+      required_fields:
+        - "retrieval_points"
+      field_types:
+        retrieval_points: "list"
+    keys:
+      input:
+        input_key: "retrieval_points_data"
+      output:
+        output_key: "retrieval_points_data"
+
+  # ==========================================================================
+  # Stage 5.3: 添加用户对话脚本 (Step 2.3: Dialogue Script Synthesis) - v5 新增
+  # ==========================================================================
+  # 为每个 milestone 添加 user_dialogue 字段（渐进式对话）
+  # 输入：milestone_planning_data.milestones + retrieval_points_data.retrieval_points
+
+  op_milestone_dialogue:
+    type: "FormatStrPromptedGenerator"
+    serving: "qwen3_5_122b"
+    params:
+      system_prompt: "你是一个顶级的对话脚本生成专家。你的目标是为每个 milestone 生成渐进式用户对话脚本，让 Agent 通过 30-50
+        轮自然对话完成任务。"
+      prompt_template:
+        type: "FormatStrPrompt"
+        params:
+          f_str_template: |
+            # 1. 输入信息
+            ## 任务问题
+            - **Question**: {input_question_key}
+
+            ## 里程碑框架（关键参考 1）
+            - **Milestones**: {input_milestones_key}
+            每个 milestone 的 goal/success_criteria/required_clues 定义了该阶段的目标和所需线索，对话脚本必须围绕这些目标设计。
+
+            ## 检索点预标注（关键参考 2）
+            - **Retrieval Points**: {input_retrieval_key}
+            每个 milestone 的 expected_retrieval_point 定义了该阶段的推理模式，对话脚本必须严格对齐。
+
+            ---
+
+            # 2. 对话脚本生成核心原则
+
+            ## 2.1 如何参考 milestones
+            每个 milestone 的字段对对话设计的关键指导：
+
+            | milestone 字段 | 对话设计要点 |
+            |---------------|-------------|
+            | `goal` | 对话的最终目标是什么，最后一个 turn 必须达成这个目标 |
+            | `success_criteria` | 对话成功的标志是什么，如何判断 milestone 完成 |
+            | `required_clues` | 对话中必须获取的关键信息，用户需要逐步暴露这些信息 |
+            | `used_skills` | 如果为空数组，对话偏向总结/推理；如果有技能，对话需要为技能调用做准备 |
+
+            **关键**：对话的最后一个 turn 的 `milestone_complete: true` 必须与 `success_criteria` 对应！
+
+            ## 2.2 如何参考 retrieval_points
+            每个 milestone 的 `expected_retrieval_point` 定义了该阶段的推理模式，对话脚本必须**严格对齐**：
+
+            | reasoning_pattern | 对话设计要点 | 示例 |
+            |-------------------|-------------|------|
+            | `initial_exploration` | 以开放式问题开始，不暴露具体信息 | "我想了解一下税务规划，有什么建议吗？" |
+            | `gap_identification` | 先展示已知信息，再明确提出缺口 | "我已经知道 X，但不知道 Y 怎么办？" |
+            | `hypothesis_testing` | 先陈述假设/猜测，再请求验证 | "我猜可能是 A 方案，对吗？" |
+            | `course_correction` | 先指出问题/错误，再请求调整 | "之前的方法不行，需要换个思路" |
+
+            **关键**：对话的 trigger 必须与 `reasoning_template` 中的推理逻辑一致！
+
+            ## 2.3 信息渐进暴露原则
+            - **每轮只暴露 30%-60% 的信息**，关键数据（金额、具体需求）必须等 Agent 主动询问后才提供
+            - **禁止一次性披露**：不能在第一轮就说出所有背景、数据、目标
+            - **自然触发**：信息暴露必须是 Agent 提问后的自然回应，不是主动倾倒
+            - **对齐 required_clues**：`required_clues` 中的每个线索都必须在对话中逐步暴露
+
+            ## 2.4 自然对话模拟
+            - **禁止机械表达**：不能出现"调用技能 X"、"执行 milestone 1"、"使用框架 Y"
+            - **使用自然语言**："我想了解一下..."、"这个是怎么回事？"、"能详细说说吗？"
+            - **模拟真实用户**：非技术背景、有知识缺口、会主动追问、会有困惑
+
+            ---
+
+            # 3. 输出格式
+            **重要**：只输出 `dialogue_scripts` 列表，每个元素包含 stage 和 user_dialogue，不要重复任何其他字段！
+
+            {{
+              "dialogue_scripts": [
+                {{
+                  "stage": 1,
+                  "user_dialogue": {{
+                    "phase_name": "初始意图暴露阶段",
+                    "estimated_turns": "4-6 轮",
+                    "dialogue_script": [
+                      {{
+                        "turn": 1,
+                        "user_message": "你好，我想咨询一下企业税务规划的事情，有什么可以优化的地方吗？",
+                        "exposed_info": ["任务领域：企业税务规划"],
+                        "hidden_info": ["公司具体情况", "财务数据", "优化目标"],
+                        "trigger": "初始对话，仅暴露意图",
+                        "expected_agent_action": "询问公司基本情况（行业、规模、地点）"
+                      }},
+                      {{
+                        "turn": 2,
+                        "user_message": "我们是一家位于伦敦的初创科技企业，做 AI 相关的，团队大概 20 人左右。",
+                        "exposed_info": ["地点：伦敦", "行业：科技/AI", "规模：20 人"],
+                        "hidden_info": ["营收数据", "亏损状态", "融资阶段"],
+                        "trigger": "Agent 询问公司基本信息后",
+                        "expected_agent_action": "询问财务数据（营收、利润、主要支出）"
+                      }},
+                      {{
+                        "turn": 3,
+                        "user_message": "2024 年营收大概 80 万英镑，不过我们是亏损状态...主要支出在研发和人力上。",
+                        "exposed_info": ["营收：£80 万", "状态：亏损", "主要支出：研发 + 人力"],
+                        "hidden_info": ["具体研发支出数额", "是否申请过 R&D Tax Relief"],
+                        "trigger": "Agent 询问财务数据后",
+                        "expected_agent_action": "询问研发支出细节"
+                      }},
+                      {{
+                        "turn": 4,
+                        "user_message": "研发支出...大概 15 万英镑左右吧。R&D Tax Relief 是什么？我们之前没申请过。",
+                        "exposed_info": ["研发支出：£15 万", "无 R&D Tax Relief 经验"],
+                        "milestone_complete": true,
+                        "trigger": "Agent 询问研发支出后",
+                        "expected_agent_action": "解释 R&D Tax Relief，进入 milestone 2"
+                      }}
+                    ],
+                    "user_persona": {{
+                      "communication_style": "非技术背景创业者，对税务不太熟悉，但愿意主动学习",
+                      "typical_phrases": ["我想了解一下...", "这个是怎么回事？", "能详细说说吗？", "我们之前没做过这个"],
+                      "avoid_phrases": ["请调用技能 X", "执行 milestone 1", "使用框架 Y", "我需要你检索文档 Z"]
+                    }}
+                  }}
+                }}
+              ]
+            }}
+
+            # 4. 强制规则
+            - 只输出 `dialogue_scripts` 列表，不要包含 stage/goal/success_criteria 等其他字段
+            - 每个 milestone 必须有 `user_dialogue` 字段
+            - dialogue_script 至少包含 3 个 turn，最多 8 个 turn
+            - 信息必须渐进暴露（不能一次性全给）
+            - 禁止机械表达（"调用技能 X"、"执行 milestone 1"）
+            - 每个 milestone 的最后一个 turn 必须有 `milestone_complete: true`
+            - `user_persona` 必须完整定义（communication_style, typical_phrases, avoid_phrases）
+            - 每个 turn 必须有 `trigger` 字段，说明在什么情况下输出这条消息
+            - 每个 turn 应该有 `exposed_info` 和 `hidden_info` 字段
+            - **dialogue_script 必须同时参考 milestones 和 retrieval_points**：
+              * goal/success_criteria → 对话目标和完成标志
+              * required_clues → 对话中必须逐步暴露的关键信息
+              * expected_retrieval_point.reasoning_pattern → 对话的推理风格
+
+            请开始为每个 milestone 生成对话脚本，确保对话自然、渐进、符合真实用户行为，并严格对齐 milestones 的目标和 retrieval_points 的推理模式。
+          on_missing: "raise"
+    keys:
+      input:
+        input_question_key: "question"
+        input_milestones_key: "milestone_planning_data"
+        input_retrieval_key: "retrieval_points_data"
+      output:
+        output_key: "dialogue_scripts_data"
+
+  # ==========================================================================
+  # Stage 5.4: 对话脚本 JSON 解析
+  # ==========================================================================
+
+  op_dialogue_scripts_parser:
+    type: "JsonParseFilter"
+    params:
+      required_fields:
+        - "dialogue_scripts"
+      field_types:
+        dialogue_scripts: "list"
+    keys:
+      input:
+        input_key: "dialogue_scripts_data"
+      output:
+        output_key: "dialogue_scripts_data"
+
+  # ==========================================================================
+  # Stage 7.1: 里程碑质量评估（逻辑连贯性 + 可执行性）
+  # ==========================================================================
+
+  op_milestone_quality_filter:
+    type: "FormatStrPromptedGenerator"
+    serving: "qwen3_5_122b"
+    params:
+      system_prompt: "你是一个里程碑质量评估专家。"
+      prompt_template:
+        type: "FormatStrPrompt"
+        params:
+          f_str_template: |
+            ## 任务
+            对**里程碑框架**进行质量评估，涵盖两个关键维度：
+            1. **逻辑连贯性** - 里程碑之间是否存在合理的依赖链？
+            2. **可执行性** - 所选技能是否足以完成所有里程碑？
+
+            ## 评估数据
+            - **任务问题**: {input_question_key}
+            - **目标技能**: {input_skills_key}
+            - **里程碑**: {input_milestones_key}
+
+            ## 评估标准
+
+            ### 1. 逻辑连贯性 (Coherence)
+            **评估内容**：里程碑之间的依赖关系是否合理，是否存在逻辑跳跃。
+            **评分指南**：
+            - **very poor**：里程碑之间毫无关联，存在严重逻辑跳跃
+            - **poor**：依赖关系模糊，部分里程碑无法从前一阶段推导
+            - **average**：基本连贯，但部分里程碑的依赖不够明确
+            - **good**：依赖关系清晰，逻辑链条完整
+            - **excellent**：里程碑呈完美的递进关系，每个阶段都自然依赖前一阶段的发现
+
+            ### 2. 可执行性 (Executability)
+            **评估内容**：所选技能是否足以完成所有里程碑，路径是否通顺。
+            **评分指南**：
+            - **very poor**：技能完全无法完成任务，或路径存在致命缺陷
+            - **poor**：技能不足以完成部分里程碑，或路径存在明显问题
+            - **average**：技能基本够用，但路径不够优化
+            - **good**：技能足以完成任务，路径合理
+            - **excellent**：技能选择精准，路径高效且无冗余
+
+            **⚠️ 重要检查**：
+            - 每个 milestone 必须有 `used_skills` 字段（可以为空数组 `[]` 表示总结/推理阶段）
+            - 每个 `target_skill` 必须至少在**一个** milestone 的 `used_skills` 中被提及
+            - 如果某个 target_skill 完全没有在任何 milestone 的 used_skills 中出现 → 最高只能评 average
+            - 如果调用技能的 milestone 没有在 goal 中说明如何使用技能 → 最高只能评 good
+            - 允许存在 used_skills 为空的总结性 milestone
+
+            ## 输出格式
+            {{
+              "coherence": {{
+                "reasoning": "详细说明里程碑之间的依赖关系和逻辑连贯性",
+                "rating": "very poor|poor|average|good|excellent"
+              }},
+              "executability": {{
+                "reasoning": "详细说明技能选择和路径的可行性",
+                "rating": "very poor|poor|average|good|excellent"
+              }}
+            }}
+          on_missing: "raise"
+    keys:
+      input:
+        input_question_key: "question"
+        input_skills_key: "target_skills"
+        input_milestones_key: "milestone_planning_data"
+      output:
+        output_key: "milestone_quality"
+
+  # ==========================================================================
+  # Stage 7.2: 复杂度与推理模式评估
+  # ==========================================================================
+
+  op_complexity_filter:
+    type: "FormatStrPromptedGenerator"
+    serving: "qwen3_5_122b"
+    params:
+      system_prompt: "你是一个任务复杂度评估专家。"
+      prompt_template:
+        type: "FormatStrPrompt"
+        params:
+          f_str_template: |
+            ## 任务
+            对任务的**复杂度**和**推理模式多样性**进行评估。
+
+            ## 评估数据
+            - **里程碑**: {input_milestones_key}
+            - **检索点**: {input_retrieval_key}
+            - **对话脚本**: {input_dialogue_key}
+
+            ## 评估标准
+
+            ### 1. 复杂度 (Complexity)
+            **评估内容**：任务是否足以支撑 50 轮以上的对话，是否存在足够的检索跳数和推理深度。
+
+            **综合评估要点**：
+            - 检查 milestones 数量是否 >= 3 个
+            - 检查 retrieval_points 中 reasoning_pattern 是否多样化（至少 3 种）
+            - 检查 dialogue_scripts 中每个 milestone 的 estimated_turns 总和是否 >= 50
+            - 检查 reasoning_template 是否体现多跳检索逻辑
+            - 检查 dialogue_script 是否真正渐进暴露信息
+
+            **评分指南**：
+            - **very poor**：任务过于简单，预计 5 轮以内即可完成
+            - **poor**：任务较简单，预计 10 轮以内即可完成
+            - **average**：任务中等复杂度，预计 20-30 轮可完成
+            - **good**：任务较复杂，预计 30-50 轮可完成
+            - **excellent**：任务高度复杂，包含多跳检索和深度推理，预计 50 轮以上
+
+            ### 2. 推理模式多样性 (Reasoning Pattern Diversity) - AgentIR 新增
+            **评估内容**：retrieval_points 中 reasoning_pattern 是否多样化。
+
+            **评分指南**：
+            - **very poor**: 所有 retrieval_points 使用同一种推理模式
+            - **poor**: 只有 2 种推理模式，且某一种占比 >70%
+            - **average**: 2-3 种推理模式，分布基本均匀
+            - **good**: 3-4 种推理模式，分布均匀
+            - **excellent**: 4 种推理模式全部出现，且每种至少 1 次
+
+            **强制规则**：
+            - 如果 reasoning_pattern_diversity 为 very poor 或 poor → recommendation = "reject"
+            - 如果 pattern_count < 3 → recommendation = "reject"
+
+            ## 输出格式
+            {{
+              "complexity": {{
+                "reasoning": "详细说明任务的复杂度和预计对话轮数",
+                "rating": "very poor|poor|average|good|excellent",
+                "estimated_turns": 预计对话轮数（整数）
+              }},
+              "reasoning_pattern_diversity": {{
+                "reasoning": "统计每个 reasoning_pattern 的出现次数",
+                "rating": "very poor|poor|average|good|excellent",
+                "pattern_count": 不同模式的数量（整数）,
+                "pattern_distribution": {{"initial_exploration": X, "gap_identification": Y, ...}}
+              }},
+              "recommendation": "accept|reject"
+            }}
+          on_missing: "raise"
+    keys:
+      input:
+        input_milestones_key: "milestone_planning_data"
+        input_retrieval_key: "retrieval_points_data"
+        input_dialogue_key: "dialogue_scripts_data"
+      output:
+        output_key: "complexity_quality"
+
+  # ==========================================================================
+  # Stage 7.3: 真实性、可验证性、稳定性评估
+  # ==========================================================================
+
+  op_other_quality_filter:
+    type: "FormatStrPromptedGenerator"
+    serving: "qwen3_5_122b"
+    params:
+      system_prompt: "你是一个任务质量评估专家。"
+      prompt_template:
+        type: "FormatStrPrompt"
+        params:
+          f_str_template: |
+            ## 任务
+            对任务的**真实性**、**可验证性**和**稳定性**进行评估。
+
+            ## 评估数据
+            - **任务**: {input_task_key}
+            - **对话脚本**: {input_dialogue_key}
+            - **里程碑**: {input_milestones_key}
+
+            ## 评估标准
+
+            ### 1. 真实性 (Realism)
+            **评估内容**：所描述场景的真实、可信和自然程度。
+            **评分指南**：
+            - **very poor**：人工、刻意或不可能的场景
+            - **poor**：有一些真实元素但感觉勉强或不太可能
+            - **average**：可信场景，有轻微真实性问题
+            - **good**：代表真实用例的真实场景
+            - **excellent**：完全自然、真实的场景，与真实用户需求无异
+
+            ### 2. 可验证性 (Verifiability)
+            **评估内容**：验证最终模型答案正确性的难易程度。
+            **评分指南**：
+            - **very poor**：完全自由形式的答案，需要大量人工判断
+            - **poor**：主要是主观答案，有一些可验证元素
+            - **average**：可以通过 LLM 比较验证的短句
+            - **good**：具有清晰客观组件和一些主观元素的答案
+            - **excellent**：可以通过简单规则、精确匹配或清晰成功标准验证的答案
+
+            ### 3. 稳定性 (Stability)
+            **评估内容**：在不同环境条件和系统上下文中提出问题时，答案的稳定性和一致性。
+            **评分指南**：
+            - **very poor**：答案在不同条件下显著变化（实时数据、位置特定、系统依赖）
+            - **poor**：答案可能因环境或系统因素而适度变化
+            - **average**：答案基本一致，因上下文有轻微变化
+            - **good**：答案在不同条件下保持基本一致
+            - **excellent**：答案完全独立于环境和系统因素
+
+            ## 输出格式
+            {{
+              "realism": {{
+                "reasoning": "详细说明场景的真实性和自然程度",
+                "rating": "very poor|poor|average|good|excellent"
+              }},
+              "verifiability": {{
+                "reasoning": "详细说明验证答案正确性的难易程度",
+                "rating": "very poor|poor|average|good|excellent"
+              }},
+              "stability": {{
+                "reasoning": "详细说明答案的稳定性",
+                "rating": "very poor|poor|average|good|excellent"
+              }}
+            }}
+          on_missing: "raise"
+    keys:
+      input:
+        input_task_key: "synthesized_task"
+        input_dialogue_key: "dialogue_scripts_data"
+        input_milestones_key: "milestone_planning_data"
+      output:
+        output_key: "other_quality"
+
+  # ==========================================================================
+  # Stage 7.4: 综合评分与最终决策
+  # ==========================================================================
+
+  op_final_quality_decision:
+    type: "FormatStrPromptedGenerator"
+    serving: "qwen3_5_122b"
+    params:
+      system_prompt: "你是一个质量决策专家。"
+      prompt_template:
+        type: "FormatStrPrompt"
+        params:
+          f_str_template: |
+            ## 任务
+            综合所有评估结果，计算总体评分并做出最终决策。
+
+            ## 输入数据
+            - **里程碑质量**: {input_milestone_quality}
+            - **复杂度质量**: {input_complexity_quality}
+            - **其他质量**: {input_other_quality}
+
+            ## 评分映射
+            very poor=2, poor=4, average=6, good=8, excellent=10
+
+            ## 计算 overall_score
+            overall_score = (coherence + executability + complexity + realism + verifiability + stability + reasoning_pattern_diversity) / 7
+
+            ## 决策规则
+            - 如果 coherence 为 very poor 或 poor → recommendation = "reject"
+            - 如果 executability 为 very poor → recommendation = "reject"
+            - 如果 complexity 为 very poor 或 poor → recommendation = "reject"
+            - 如果 reasoning_pattern_diversity 为 very poor 或 poor → recommendation = "reject"
+            - 如果 pattern_count < 3 → recommendation = "reject"
+            - 否则 → recommendation = "accept"
+
+            ## 输出格式
+            {{
+              "coherence": {{"rating": "...", "score": X}},
+              "executability": {{"rating": "...", "score": X}},
+              "complexity": {{"rating": "...", "score": X, "estimated_turns": N}},
+              "realism": {{"rating": "...", "score": X}},
+              "verifiability": {{"rating": "...", "score": X}},
+              "stability": {{"rating": "...", "score": X}},
+              "reasoning_pattern_diversity": {{"rating": "...", "score": X, "pattern_count": N}},
+              "overall_score": X.X,
+              "recommendation": "accept|reject"
+            }}
+          on_missing: "raise"
+    keys:
+      input:
+        input_milestone_quality: "milestone_quality"
+        input_complexity_quality: "complexity_quality"
+        input_other_quality: "other_quality"
+      output:
+        output_key: "task_quality"
+
+  # ==========================================================================
+  # Stage 7.5: 质量 JSON 解析与过滤
+  # ==========================================================================
+
+  op_quality_json_parser:
+    type: "JsonParseFilter"
+    params:
+      required_fields:
+        - "coherence"
+        - "executability"
+        - "complexity"
+        - "realism"
+        - "verifiability"
+        - "stability"
+        - "reasoning_pattern_diversity"
+        - "overall_score"
+        - "recommendation"
+      field_types:
+        coherence: "dict"
+        executability: "dict"
+        complexity: "dict"
+        realism: "dict"
+        verifiability: "dict"
+        stability: "dict"
+        reasoning_pattern_diversity: "dict"
+        overall_score: "float"
+        recommendation: "str"
+      field_values:
+        recommendation: "accept"
+    keys:
+      input:
+        input_key: "task_quality"
+      output:
+        output_key: "task_quality"
+
+  # ==========================================================================
+  # Stage 8: 最终合并
+  # ==========================================================================
+
+  op_assets_generator:
+    type: "FileContextGenerator"
+    serving: "qwen3_5_122b"
+    params: {}
+    keys:
+      input:
+        input_files_key: "files_to_read"
+        input_question_key: "question"
+      output:
+        output_key: "file_contents"
+
+  op_final_merge:
+    type: "NestExtractOperator"
+    params:
+      remove_all_keys: true
+    keys:
+      input:
+        input_id_key: "warc_record_id"
+        input_category_key: "category"
+        input_text_key: "text"
+        input_metadata_key: "metadata"
+        input_task_key: "synthesized_task"
+        input_quality_key: "task_quality"
+        input_milestones_key: "milestone_planning_data.milestones"
+        input_retrieval_key: "retrieval_points_data.retrieval_points"
+        input_dialogue_key: "dialogue_scripts_data.dialogue_scripts"
+        input_file_contents_key: "file_contents"
+      output:
+        output_id_key: "warc_record_id"
+        output_category_key: "category"
+        output_text_key: "text"
+        output_metadata_key: "metadata"
+        output_task_key: "synthesized_task"
+        output_quality_key: "task_quality"
+        output_milestones_key: "milestones"
+        output_retrieval_key: "retrieval_points"
+        output_dialogue_key: "user_dialogue_scripts"
+        output_file_contents_key: "file_contents"
+
+# ==================== Pipeline ====================
+pipeline:
+  type: "PartitionPipelineParallelRun"
+  steps:
+    - "op_seed_field_prepare"
+    - "op_random_skills"
+    - "op_task_synthesis"
+    - "op_task_json_parser"
+    - "op_extract_for_milestone"
+    - "op_kept_skills"
+    - "op_milestone_planning"
+    - "op_milestone_planning_parser"
+    - "op_milestone_retrieval"
+    - "op_retrieval_points_parser"
+    - "op_milestone_dialogue"
+    - "op_dialogue_scripts_parser"
+    - "op_milestone_quality_filter" # Stage 7.1: 评估 coherence + executability
+    - "op_complexity_filter" # Stage 7.2: 评估 complexity + reasoning_pattern_diversity
+    - "op_other_quality_filter" # Stage 7.3: 评估 realism + verifiability + stability
+    - "op_final_quality_decision" # Stage 7.4: 综合评分与决策
+    - "op_quality_json_parser"
+    - "op_assets_generator"
+    - "op_final_merge"
+  execution:
+    partitions: 1
+    max_parallelism: 1
