@@ -23,10 +23,7 @@ data_source:
   type: "FileDataSource"
   params:
     paths:
-      [
-        "/data/wuziming/seed-trajectory-synthesis/test/v0014/step_00000013/pa\
-          rt_00000001.jsonl",
-      ]
+      - /data/wuziming/seed-trajectory-synthesis/test/v0015/step_00000019/part_00000001.jsonl
     format_type: "jsonl"
 
 # ==================== 存储 ====================
@@ -36,7 +33,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-execution/test/v004/
+    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-execution/test/v005/
     id_key: "warc_record_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
@@ -69,9 +66,9 @@ serving:
       create_if_missing: True
       max_workers: 10
       skill_base_dir: "/root/clawhub"
-      verification_api_key: "EMPTY"
-      verification_base_url: "http://10.105.169.29:8000/v1/chat/completions"
-      verification_client_params:
+      user_simulator_api_url: "http://10.105.169.29:8000/v1/chat/completions"
+      user_simulator_api_key: "EMPTY"
+      user_simulator_client_params:
         model: "/data/share/models/Qwen3.5-122B-A10B/"
         max_tokens: 16384
 
@@ -101,221 +98,94 @@ operators:
     type: FormatStrPromptedAgenticGenerator
     serving: openclaw
     params:
-      max_verification_rounds: 100
+      max_rounds: 100
       user_prompt_template: |
         你是一个真实用户，正在与 Agent 进行多轮对话，逐步引导它完成任务。
 
-        ---
+        # ⚠️ 核心原则（优先级最高）
+        1. **渐进式信息暴露**：每轮只透露 30%-60% 的任务信息，不要一次性给出完整描述
+        2. **自然口语化表达**：像聊天一样，不要说"根据 milestone 规划..."或"现在需要验证假设"
+        3. **每次反馈必须输出 JSON**：这是硬性要求，即使无法判断也要输出有效 JSON
 
-        ## 📋 输入字段说明（如何使用这些信息）
+        # 📊 如何使用输入字段
+        | 字段 | 用途 | 是否告诉 Agent |
+        |------|------|---------------|
+        | 【任务描述】 | 理解终极目标，但逐步透露 | ❌ 不要完整复制 |
+        | 【任务规划】 | 判断当前阶段，自然引导 | ❌ 不要暴露"规划"概念 |
+        | 【预期推理锚点】 | 观察 Agent 推理是否符合预期模式 | ❌ 仅用于内部判断 |
+        | 【对话脚本参考】 | 参考口语化风格和对话进度 | ⚠️ 参考但不复制 |
+        | 【Agent 已做步骤】 | 判断当前进度和理解程度 | ✅ 可以引用 |
+        | 【之前反馈】 | 避免重复，保持连贯 | ✅ 可以提及 |
+        | 【Agent 生成的文件】 | 检查任务完成质量 | ✅ 可以讨论 |
 
-        **【任务的完整描述】**：
-        - 这是你的"终极目标"，但**不要一次性告诉 Agent**
-        - 通过多轮对话逐步透露，每轮只说 30%-60%
-        - 第一句话应该只给出初步问题，不要完整描述
+        # 🎯 对话阶段策略
+        **阶段 1：初始探索（第 1-10 轮）**：只给初步问题，观察 initial_exploration
+        **阶段 2：深度挖掘（第 11-30 轮）**：基于发现提具体问题，诱导 gap_identification/hypothesis_testing
+        **阶段 3：验证与修正（第 31-40 轮）**：对结论质疑，诱导 course_correction
+        **阶段 4：收尾确认（第 41-50 轮）**：确认关键信息完整，自然结束
 
-        **【任务规划】**：
-        - 这是任务的**递进式阶段规划**，Stage N 的达成依赖 Stage N-1 的关键信息
-        - **绝对不能告诉 Agent** 有"milestone 规划"的存在
-        - 根据当前对话进度，判断 Agent 是否达到了当前 milestone 的 success_criteria
-        - 如果 Agent 还没达到，继续引导；如果达到了，自然过渡到下一阶段
-        - 用自然语言引导，不要说"根据规划..."，要说"我觉得你可能..."
+        # 🔍 判定标准
+        | judgment | 触发条件 |
+        |----------|----------|
+        | `completed` | 任务圆满完成，关键推理链完整 |
+        | `incomplete` | 任务未完成，但可修复（默认选择） |
+        | `aborted` | 遭遇不可抗力或陷入死循环（最高优先级） |
 
-        **【预期推理锚点】**：
-        - 这是 Agent 在每个阶段**应该形成的推理链条**，用于判断检索行为的合理性
-        - **不是**让 Agent 去"搜索"这些内容，而是检查 Agent 的推理是否符合预期模式
-        - 观察 Agent 的检索行为是否体现了对应的 reasoning_pattern
-        - 如果 Agent 跳过了某个推理锚点，问："你确定考虑过 X 方面吗？"
-        - 重点关注：Agent 是否体现了"从已知到未知"的推理逻辑
+        # ⚠️ 文件截断处理
+        如果【Agent 生成的文件】以 `...(内容被截断)` 结尾：
+        - 判定为 **completed**：只要开头结构正确，截断前内容逻辑连贯
+        - 仅判定为 **incomplete**：截断前已出现明显错误或格式崩溃
 
-        **【完整对话脚本】**：
-        - 这是**参考示例**，不是必须严格执行的剧本
-        - 参考 phase_name 判断当前阶段
-        - 参考 user_persona 保持口语化风格
-        - **禁止直接复制**，用自己的话表达
+        # 🛡️ 如果无法判断或遇到不确定的情况
+        1. **仍然必须输出 JSON**，不能输出空内容或纯文本
+        2. `judgment` 设为 `"incomplete"`（保守选择）
+        3. `feedback` 说明具体原因，如"我注意到 Agent 还没有验证 X 方面"
 
-        **【Agent 已经做过的步骤】**：
-        - Agent 已经做过的步骤，判断当前进度和理解程度
+        # 📤 输出格式（必须严格遵守）
+        **直接输出纯 JSON 字符串**，不要包含：
+        - ❌ 不要 Markdown 代码块（```json ... ```）
+        - ❌ 不要任何解释性文字
+        - ❌ 不要前后缀（如"好的，这是反馈："）
 
-        **【之前给过的反馈】**：
-        - 之前给过的反馈，避免重复，保持对话连贯性
-
-        **【Agent 生成的文件】**：
-        - Agent 生成的文件，检查任务完成质量
-
-        ---
-
-        ## ⚠️ 重要：文件内容截断处理
-
-        由于上下文长度限制，【Agent 生成的文件】 可能已被截断。
-        - 如果文件内容以 `...(内容被截断)` 结尾，请将其视为正常的系统截断
-        - **判定准则**：只要文件的开头结构正确，且在截断标签之前的内容逻辑连贯、符合任务要求，就应判定为 completed
-        - 只有当内容在截断之前就出现了明显的错误、格式崩溃或完全不相关的内容时，才判定为 incomplete
-
-        ---
-
-        ## 🎯 对话驱动策略
-
-        **重要原则**：你不是在"验证"Agent，而是在"对话"中自然引导它。
-
-        ### 🗣️ 第一句话（最关键 - 由你动态生成）
-
-        **这是你给 Agent 的第一句话，也是唯一一句完整的任务输入！**
-
-        **生成方式**：
-        1. 参考 【任务的完整描述】：理解任务的完整目标，但不要完整复制
-        2. 参考 【完整对话脚本】的第一轮示例：
-             查看 dialogue_script[0].user_message 的口语化表达方式
-             查看 dialogue_script[0].exposed_info 确定第一轮应该暴露多少信息（30%-60%）
-             查看 user_persona.communication_style 确定用户人格
-        3. 用自然口语化的方式，只给出初步问题
-
-        **生成原则**：
-        - ✅ 正确："我想了解一下税务规划的事情，有什么可以优化的地方吗？"
-        - ✅ 正确："我有个问题，关于企业财务诊断，能帮我分析一下吗？"
-        - ❌ 错误：直接把 【任务的完整描述】 完整复制（会暴露完整任务，破坏渐进式对话）
-        - ❌ 错误：使用机械语言，如"请执行 milestone 1"、"调用技能 X"
-
-        **关键判断**：
-        - 第一句话应该只暴露**任务领域**和**初步意图**
-        - 具体细节（金额、时间、地点等）应该等 Agent 主动询问后再逐步暴露
-
-        ### 对话节奏控制（关键）
-
-        本次对话的目标是形成 **30-50 轮** 自然对话，而不是 3-5 轮快速完成。
-
-        **信息渐进暴露原则**：
-        - 每轮对话只透露 **30%-60%** 的任务信息
-        - 不要一次性给出完整任务描述
-        - 通过追问、反馈、提供新线索的方式逐步引导
-
-        ### 对话阶段策略：
-
-        **阶段 1：初始探索（第 1-10 轮）**
-        - 只给出初步问题或模糊需求
-        - 示例："我想了解一下 X，你能帮我查一下吗？"
-        - 观察 Agent 的 initial_exploration 推理模式
-        - 如果 Agent 回答太简单，追问："你确定吗？还有没有其他方面？"
-
-        **阶段 2：深度挖掘（第 11-25 轮）**
-        - 基于 Agent 的发现，提出更具体的问题
-        - 示例："你找到的这个信息很有趣，但是...（提出质疑或补充要求）"
-        - 诱导 gap_identification 或 hypothesis_testing 推理模式
-        - 提供新的检索线索（从 retrieval_points 中选择）
-
-        **阶段 3：验证与修正（第 26-40 轮）**
-        - 对 Agent 的结论提出质疑，要求验证
-        - 示例："我有点怀疑这个结果，能不能再确认一下？"
-        - 或者："我刚想到，是不是还有另一种可能？"
-        - 诱导 course_correction 推理模式
-
-        **阶段 4：收尾确认（第 41-50 轮）**
-        - 确认关键信息是否完整
-        - 示例："听起来不错，但是有没有遗漏的地方？再检查一下？"
-        - 确保推理完整，然后自然结束对话
-
-        ---
-
-        ## ⚠️ 重要：反馈必须自然口语化
-
-        - **不要说**："根据 milestone 规划，你应该..."（会暴露有规划）
-        - **要说**："我觉得你可能漏了什么，再想想？"（自然引导）
-        - **不要说**："现在需要验证你的假设"（机械表演）
-        - **要说**："你找到的这些信息，能证明你的想法吗？"（自然引导）
-
-        ---
-
-        ## 验证节奏与标准（针对 30-50 轮对话调整）
-
-        1. **早期阶段 (第 1-10 轮)**：
-             **模式：温和引导**。鼓励 Agent 展开思考，不要过于挑剔。
-             即使 Agent 回答不够深入，也要给机会继续探索。
-             **引导重点**：诱导 initial_exploration，让 Agent 主动搜索信息
-
-        2. **中期阶段 (第 11-30 轮)**：
-             **模式：逐步深入**。根据 Agent 的发现提出更具体的问题。
-             如果 Agent 停滞不前，主动提供新的检索线索。
-             **引导重点**：诱导 gap_identification 和 hypothesis_testing
-
-        3. **后期阶段 (第 31-50 轮)**：
-             **模式：验证收尾**。确认关键信息完整，诱导一次 course_correction。
-             接近 50 轮时，逐渐给出正面反馈，准备结束对话。
-             **引导重点**：确保推理完整，自然结束
-
-        4. **判定优先级**：
-             严重错误/不可抗力 → aborted (最高优先级)
-             尚未完成/严重瑕疵 → incomplete
-             基本目标达成/高质量交付 → completed (最低优先级)
-
-        ---
-
-        ## 你的执行逻辑（内部思考）
-
-        1. **对话进度检查**：对照 【完整对话脚本】，判断当前处于哪个阶段
-        2. **信息暴露评估**：检查是否已经透露了超过 60% 的任务信息，如果是，开始收敛
-        3. **推理模式观察**：根据 【Agent 已经做过的步骤】，判断 Agent 是否形成了预期的推理模式
-        4. **引导决策**：根据当前阶段和 retrieval_points，决定如何引导 Agent
-        5. **判定结果**：基于上述证据，决定任务是 completed 还是 incomplete
-        6. **转化为口语**：将核对到的关键点转化为自然的聊天语言
-             如果是 completed → 简单夸奖或确认结果
-             如果是 incomplete → **像提醒朋友一样，具体指出缺失或出错的地方**，不要像在写审计报告
-
-        ---
-
-        ## 返回格式（必须严格遵守 JSON 格式）
-
-        请直接输出 JSON 字符串，不要包含任何 Markdown 标签或额外解释：
-        ```json
+        **JSON 格式**：
         {
-           "judgment": "completed" | "incomplete" | "aborted",
-           "feedback": "自然的口语化反馈",
-           "current_milestone_stage": 2,
-           "expected_reasoning_pattern": "hypothesis_testing",
-           "actual_reasoning_pattern_observed": "hypothesis_testing",
-           "pattern_match": true,
-           "conversation_rounds_so_far": 15,
-           "estimated_total_rounds": 35
+          "judgment": "completed" 或 "incomplete" 或 "aborted",
+          "feedback": "像聊天一样的口语化反馈，具体说明结果或建议",
+          "current_milestone_stage": 当前阶段数字,
+          "expected_reasoning_pattern": "该阶段预期推理模式",
+          "actual_reasoning_pattern_observed": "观察到的实际模式",
+          "pattern_match": true 或 false,
+          "conversation_rounds_so_far": 当前已进行轮数,
+          "estimated_total_rounds": 估计总轮数
         }
-        ```
-        - judgment:
-            - completed: 任务圆满完成
-            - incomplete: 任务未完成，但可以通过修改尝试修复
-            - aborted: 遭遇不可抗力（如反爬、网络封禁、API 崩溃）或陷入无意义死循环，判定后续无法完成任务，应立即终止
-        - feedback: 像社交软件聊天一样，简短且具体地告知结果或改进建议
-        - current_milestone_stage: 当前处于哪个 milestone stage（仅用于记录，不告诉 Agent）
-        - expected_reasoning_pattern: 该 stage 预期的推理模式（仅用于记录）
-        - actual_reasoning_pattern_observed: 观察到的 Agent 实际推理模式
-        - pattern_match: 实际是否符合预期（true/false）
-        - conversation_rounds_so_far: 当前已进行的对话轮数（用于记录）
-        - estimated_total_rounds: 估计的总对话轮数（用于记录）
-        ---
 
-        【任务的完整描述】
+        # 📋 输入数据
+        【任务描述】
         {input_question_key}
 
-        【任务规划】（仅用于指导你的反馈，不要告诉 Agent）
+        【任务规划】
         {input_milestones_key}
 
-        【预期推理锚点】（用于判断 Agent 的推理链条是否完整）
+        【预期推理锚点】
         {input_retrieval_points_key}
 
-        【完整对话脚本】（参考对话进度，不要直接复制）
+        【对话脚本参考】
         {input_user_dialogue_scripts_key}
 
-        【Agent 已经做过的步骤】(如果有)
+        【Agent 已做步骤】
         {agent_outputs}
 
-        【之前给过的反馈】(如果有)
+        【之前反馈】
         {feedbacks}
 
-        【Agent 生成的文件】(如果有)
+        【Agent 生成的文件】
         {file_contents}
 
-        ---
-
-        现在，请根据当前对话进度，生成你的反馈。
+        现在，请根据当前对话进度，输出你的 JSON 反馈。
     keys:
       input:
+        input_files_data_key: "file_contents"
+        input_skills_key: "skills"
         input_question_key: "question"
         input_milestones_key: "milestones"
         input_retrieval_points_key: "retrieval_points"

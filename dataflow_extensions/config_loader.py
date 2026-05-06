@@ -19,7 +19,6 @@ import yaml
 
 from dataflow.utils.registry import OPERATOR_REGISTRY
 
-
 # ==================== 组件类型注册表 ====================
 
 DATA_SOURCE_REGISTRY = {
@@ -61,12 +60,19 @@ SERVING_REGISTRY = {
     ),
 }
 
-# CLIOpenClawServing 默认配置
+# UserSimulator 配置支持
+USERSIMULATOR_REGISTRY = {
+    "UserSimulator": ("dataflow.serving.agent.user.simulator", "UserSimulator"),
+}
+
+# CLIOpenClawServing 默认配置（移除旧的 user_simulator_* 参数）
 CLIOpenClawServing_DEFAULTS = {
     "agent_id": "main",
     "max_workers": 4,
     "timeout": 300,
     "create_if_missing": True,
+    "skill_base_dir": "/root/clawhub",
+    # UserSimulator 通过单独的配置注入，不再作为参数
 }
 
 PROMPT_REGISTRY = {
@@ -255,6 +261,7 @@ class MediaStorageConfig:
 class ServingConfig:
     type: str = ""
     params: Dict[str, Any] = field(default_factory=dict)
+    user_simulator: Optional[Dict[str, Any]] = None  # UserSimulator 配置（可选）
 
 
 @dataclass
@@ -515,7 +522,98 @@ class ComponentFactory:
         return cache_storage_class(**params)
 
     @staticmethod
-    def create_serving(config: ServingConfig, media_storage: Any = None) -> Any:
+    def create_user_simulator(
+        config: Dict[str, Any],
+        prompt_map: Optional[Dict[str, Any]] = None,
+        llm_serving: Optional[Any] = None,
+    ) -> Any:
+        """
+        创建 UserSimulator 实例。
+
+        Args:
+            config: UserSimulator 配置，包含 type, params, 和可选的 prompt_ref
+            prompt_map: 已加载的 prompt 模板映射（可选）
+            llm_serving: LLM Serving 实例，用于创建 llm_client（可选）
+
+        Returns:
+            UserSimulator 实例
+        """
+        if not config or not config.get("type"):
+            return None
+
+        sim_type = config["type"]
+        sim_params = config.get("params", {}).copy()
+        prompt_ref = config.get("prompt_ref")
+
+        if sim_type not in USERSIMULATOR_REGISTRY:
+            raise ValueError(
+                f"Unsupported user_simulator type: {sim_type}. Supported: {list(USERSIMULATOR_REGISTRY.keys())}"
+            )
+
+        module_path, class_name = USERSIMULATOR_REGISTRY[sim_type]
+        user_sim_class = ComponentFactory.import_class(module_path, class_name)
+
+        # 处理 prompts
+        prompts = {}
+        if prompt_ref and prompt_map and prompt_ref in prompt_map:
+            prompts = prompt_map[prompt_ref]
+        elif "prompts" in sim_params:
+            prompts = sim_params.pop("prompts")
+        else:
+            raise ValueError("prompts must be provided in user_simulator config")
+
+        # 处理 llm_client
+        # UserSimulator 需要 LLMClientABC 实例
+        from dataflow.serving.agent.user.llm_client import LLMClientAdapter
+
+        # 从 params 中获取 LLM API 配置
+        api_url = sim_params.pop("api_url", None)
+        api_key = sim_params.pop("api_key", None)
+        client_params = sim_params.pop("client_params", {})
+
+        # 如果提供了 llm_serving 但没有 api_url，尝试从 llm_serving 提取
+        if not api_url and llm_serving:
+            # 尝试从 serving 获取 API 配置
+            if hasattr(llm_serving, "api_url"):
+                api_url = llm_serving.api_url
+            if hasattr(llm_serving, "client_params"):
+                client_params = llm_serving.client_params
+
+        if not api_url:
+            raise ValueError(
+                "api_url must be provided to create LLMClient for UserSimulator"
+            )
+
+        # 创建 LLMClientAdapter
+        llm_client = LLMClientAdapter(
+            api_url=api_url,
+            api_key=api_key,
+            client_params=client_params,
+        )
+
+        # 构建 llm_config
+        llm_config = {
+            "model": sim_params.pop("model", client_params.get("model")),
+            "max_tokens": sim_params.pop(
+                "max_tokens", client_params.get("max_completion_tokens", 16384)
+            ),
+            "temperature": sim_params.pop(
+                "temperature", client_params.get("temperature", 0.7)
+            ),
+            "top_p": sim_params.pop("top_p", client_params.get("top_p", 0.8)),
+        }
+
+        # 创建 UserSimulator 实例
+        return user_sim_class(
+            prompts=prompts,
+            llm_client=llm_client,
+            llm_config=llm_config,
+        )
+
+    @staticmethod
+    def create_serving(
+        config: ServingConfig, media_storage: Any = None, user_simulator: Any = None
+    ) -> Any:
         if config.type not in SERVING_REGISTRY:
             raise ValueError(f"Unknown serving type: {config.type}")
 
@@ -525,6 +623,10 @@ class ComponentFactory:
         constructor_params = dict(config.params)
         if media_storage and "media_storage" not in constructor_params:
             constructor_params["media_storage"] = media_storage
+
+        # 如果提供了 UserSimulator，注入到 CLIOpenClawServing
+        if user_simulator and config.type == "CLIOpenClawServing":
+            constructor_params["user"] = user_simulator
 
         # CLIOpenClawServing 特殊处理：应用默认配置
         if config.type == "CLIOpenClawServing":
@@ -640,8 +742,20 @@ class PipelineConfigLoader:
         # serving
         serving_raw = raw_config.get("serving", {})
         for name, s in serving_raw.items():
+            # 解析 user_simulator 配置（如果存在）
+            user_sim_raw = s.get("user_simulator")
+            user_sim_config = None
+            if user_sim_raw:
+                user_sim_config = {
+                    "type": user_sim_raw.get("type"),
+                    "params": user_sim_raw.get("params", {}),
+                    "prompt_ref": user_sim_raw.get("prompt_ref"),
+                }
+
             config.serving[name] = ServingConfig(
-                type=s["type"], params=s.get("params", {})
+                type=s["type"],
+                params=s.get("params", {}),
+                user_simulator=user_sim_config,
             )
 
         # operators
@@ -678,48 +792,83 @@ class PipelineConfigLoader:
             self.config.data_source
         )
 
-        # 2. 对于 GeneratorDataSource/LLMGeneratorDataSource，设置 serving 引用
+        # 2. 预先创建所有 Serving（包括 LLM Serving），以便后续创建 UserSimulator 时使用
+        self.config._serving_map = {}
+        for name, serving_config in self.config.serving.items():
+            # 先创建 Serving（不带 UserSimulator）
+            self.config._serving_map[name] = ComponentFactory.create_serving(
+                serving_config, getattr(self.config, "_media_storage", None), None
+            )
+
+        # 3. 创建 UserSimulator（如果配置了），使用对应的 LLM Serving
+        self.config._user_simulator_map = {}
+        for name, serving_config in self.config.serving.items():
+            if serving_config.user_simulator:
+                # 获取对应的 LLM Serving 作为 llm_client
+                llm_serving = self.config._serving_map.get(name)
+
+                # 如果是 CLIOpenClawServing，需要找到另一个 LLM Serving 作为 UserSimulator 的 llm_client
+                # 通常 UserSimulator 会使用不同的模型（如 qwen3_5_122b）
+                if serving_config.type == "CLIOpenClawServing":
+                    # 查找其他 LLM Serving（如 APILLMServing）
+                    for other_name, other_serving in self.config._serving_map.items():
+                        if other_name != name and "APILLMServing" in str(
+                            type(other_serving)
+                        ):
+                            llm_serving = other_serving
+                            break
+
+                self.config._user_simulator_map[name] = (
+                    ComponentFactory.create_user_simulator(
+                        serving_config.user_simulator,
+                        {},  # prompt_map 暂时为空
+                        llm_serving,
+                    )
+                )
+
+        # 4. 更新 Serving，注入 UserSimulator
+        for name, serving_config in self.config.serving.items():
+            if serving_config.user_simulator and name in self.config._serving_map:
+                user_sim = self.config._user_simulator_map.get(name)
+                if user_sim:
+                    # 重新创建 Serving，注入 UserSimulator
+                    self.config._serving_map[name] = ComponentFactory.create_serving(
+                        serving_config,
+                        getattr(self.config, "_media_storage", None),
+                        user_sim,
+                    )
+
+        # 5. 对于 GeneratorDataSource/LLMGeneratorDataSource，设置 serving 引用
         if self.config.data_source.type in [
             "GeneratorDataSource",
             "LLMGeneratorDataSource",
         ]:
             serving_ref = self.config.data_source.params.get("serving_ref")
-            if serving_ref and serving_ref in self.config.serving:
-                # 先创建 serving
-                for name, serving_config in self.config.serving.items():
-                    self.config._serving_map[name] = ComponentFactory.create_serving(
-                        serving_config, None  # media_storage 稍后设置
-                    )
-                # 设置 serving 到 data_source
+            if serving_ref and serving_ref in self.config._serving_map:
                 self.config._data_source.serving = self.config._serving_map.get(
                     serving_ref
                 )
 
-        # 3. 创建 Storage（传入 data_source）
+        # 6. 创建 Storage（传入 data_source）
         self.config._storage = ComponentFactory.create_storage(
             self.config.storage, self.config._data_source
         )
 
-        # 4. 创建 MediaStorage（可选）
-        if self.config.media_storage:
+        # 7. 创建 MediaStorage（可选）- 如果还没创建
+        if self.config.media_storage and not getattr(
+            self.config, "_media_storage", None
+        ):
             self.config._media_storage = ComponentFactory.create_media_storage(
                 self.config.media_storage
             )
 
-        # 5. 创建 Serving（如果还没创建）
-        for name, serving_config in self.config.serving.items():
-            if name not in self.config._serving_map:
-                self.config._serving_map[name] = ComponentFactory.create_serving(
-                    serving_config, self.config._media_storage
-                )
-
-        # 6. 创建 Operators
+        # 8. 创建 Operators
         for name, op_config in self.config.operators.items():
             self.config._operator_map[name] = ComponentFactory.create_operator(
                 op_config, self.config._serving_map
             )
 
-        # 7. 创建 Pipeline
+        # 9. 创建 Pipeline
         return self._create_pipeline()
 
     def _create_pipeline(self) -> Any:
@@ -774,6 +923,10 @@ class PipelineConfigLoader:
 
     def get_serving(self, name: str) -> Any:
         return self.config._serving_map.get(name)
+
+    def get_user_simulator(self, name: str) -> Any:
+        """获取指定 serving 关联的 UserSimulator（如果配置了）"""
+        return getattr(self.config, "_user_simulator_map", {}).get(name)
 
     def get_operator(self, name: str) -> Any:
         return self.config._operator_map.get(name)
