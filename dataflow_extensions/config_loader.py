@@ -72,8 +72,8 @@ CLIOpenClawServing_DEFAULTS = {
     "timeout": 300,
     "create_if_missing": True,
     "skill_base_dir": "/root/clawhub",
-    "identity_content": "",
-    "user_content": "",
+    "identity_md_content": "",
+    "user_md_content": "",
     # UserSimulator 通过单独的配置注入，不再作为参数
 }
 
