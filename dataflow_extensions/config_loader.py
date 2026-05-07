@@ -524,16 +524,15 @@ class ComponentFactory:
     @staticmethod
     def create_user_simulator(
         config: Dict[str, Any],
-        llm_serving: Optional[Any] = None,
     ) -> Any:
         """
         创建 UserSimulator 实例。
 
         注意：UserSimulator 的 prompts 已嵌入 Stage 内部，无需外部传入。
+        llm_client 会从 config 中自动创建。
 
         Args:
             config: UserSimulator 配置，包含 type, params
-            llm_serving: LLM Serving 实例，用于创建 llm_client（可选）
 
         Returns:
             UserSimulator 实例
@@ -552,26 +551,16 @@ class ComponentFactory:
         module_path, class_name = USERSIMULATOR_REGISTRY[sim_type]
         user_sim_class = ComponentFactory.import_class(module_path, class_name)
 
-        # 处理 llm_client
-        # UserSimulator 需要 LLMClientABC 实例
+        # 从 params 中获取 LLM API 配置，创建 LLMClientAdapter
         from dataflow.serving.agent.user.llm_client import LLMClientAdapter
 
-        # 从 params 中获取 LLM API 配置
         api_url = sim_params.pop("api_url", None)
         api_key = sim_params.pop("api_key", None)
         client_params = sim_params.pop("client_params", {})
 
-        # 如果提供了 llm_serving 但没有 api_url，尝试从 llm_serving 提取
-        if not api_url and llm_serving:
-            # 尝试从 serving 获取 API 配置
-            if hasattr(llm_serving, "api_url"):
-                api_url = llm_serving.api_url
-            if hasattr(llm_serving, "client_params"):
-                client_params = llm_serving.client_params
-
         if not api_url:
             raise ValueError(
-                "api_url must be provided to create LLMClient for UserSimulator"
+                "api_url must be provided in user_simulator config to create LLMClient"
             )
 
         # 创建 LLMClientAdapter
@@ -583,14 +572,10 @@ class ComponentFactory:
 
         # 构建 llm_config
         llm_config = {
-            "model": sim_params.pop("model", client_params.get("model")),
-            "max_tokens": sim_params.pop(
-                "max_tokens", client_params.get("max_completion_tokens", 16384)
-            ),
-            "temperature": sim_params.pop(
-                "temperature", client_params.get("temperature", 0.7)
-            ),
-            "top_p": sim_params.pop("top_p", client_params.get("top_p", 0.8)),
+            "model": client_params.get("model"),
+            "max_tokens": client_params.get("max_completion_tokens", 16384),
+            "temperature": client_params.get("temperature", 0.7),
+            "top_p": client_params.get("top_p", 0.8),
         }
 
         # 创建 UserSimulator 实例（无需传入 prompts，prompts 已嵌入 Stage 内部）
@@ -796,53 +781,9 @@ class PipelineConfigLoader:
         self.config._user_simulator_map = {}
         for name, serving_config in self.config.serving.items():
             if serving_config.user_simulator:
-                # 获取 llm_client：优先使用已创建的 APILLMServing
-                llm_serving = None
-
-                # 如果是 CLIOpenClawServing，查找其他已创建的 LLM Serving（如 APILLMServing）
-                if serving_config.type == "CLIOpenClawServing":
-                    for other_name, other_serving in self.config._serving_map.items():
-                        if "APILLMServing" in str(type(other_serving)):
-                            llm_serving = other_serving
-                            self.logger.info(
-                                f"Using {other_name} (APILLMServing) for UserSimulator"
-                            )
-                            break
-
-                # 如果没有找到 APILLMServing，尝试从 config 中直接创建 LLMClient
-                if llm_serving is None:
-                    # 从 user_simulator params 中读取 API 配置，直接创建 LLMClientAdapter
-                    from dataflow.serving.agent.user.llm_client import LLMClientAdapter
-
-                    api_url = serving_config.user_simulator.get("params", {}).get(
-                        "api_url"
-                    )
-                    api_key = serving_config.user_simulator.get("params", {}).get(
-                        "api_key", "EMPTY"
-                    )
-                    client_params = serving_config.user_simulator.get("params", {}).get(
-                        "client_params", {}
-                    )
-
-                    if api_url:
-                        llm_serving = LLMClientAdapter(
-                            api_url=api_url,
-                            api_key=api_key,
-                            client_params=client_params,
-                        )
-                        self.logger.info(
-                            f"Created LLMClientAdapter for UserSimulator from config"
-                        )
-                    else:
-                        raise ValueError(
-                            f"Cannot create UserSimulator for '{name}': "
-                            f"no APILLMServing found and no api_url in user_simulator config"
-                        )
-
                 self.config._user_simulator_map[name] = (
                     ComponentFactory.create_user_simulator(
                         serving_config.user_simulator,
-                        llm_serving,
                     )
                 )
 
