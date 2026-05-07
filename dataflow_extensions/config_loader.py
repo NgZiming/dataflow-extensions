@@ -781,31 +781,37 @@ class PipelineConfigLoader:
             self.config.data_source
         )
 
-        # 2. 预先创建所有 Serving（包括 LLM Serving），以便后续创建 UserSimulator 时使用
-        self.config._serving_map = {}
-        for name, serving_config in self.config.serving.items():
-            # 先创建 Serving（不带 UserSimulator）
-            self.config._serving_map[name] = ComponentFactory.create_serving(
-                serving_config, getattr(self.config, "_media_storage", None), None
-            )
-
-        # 3. 创建 UserSimulator（如果配置了），使用对应的 LLM Serving
+        # 2. 预先创建所有 UserSimulator（如果配置了），以便后续创建 Serving 时使用
+        #    注意：必须先创建 UserSimulator，因为 CLIOpenClawServing 需要 user 参数
         self.config._user_simulator_map = {}
         for name, serving_config in self.config.serving.items():
             if serving_config.user_simulator:
                 # 获取对应的 LLM Serving 作为 llm_client
-                llm_serving = self.config._serving_map.get(name)
+                # 先临时创建 LLM Serving（不带 UserSimulator）用于创建 UserSimulator
+                temp_serving = ComponentFactory.create_serving(
+                    serving_config, getattr(self.config, "_media_storage", None), None
+                )
+                llm_serving = temp_serving
 
                 # 如果是 CLIOpenClawServing，需要找到另一个 LLM Serving 作为 UserSimulator 的 llm_client
                 # 通常 UserSimulator 会使用不同的模型（如 qwen3_5_122b）
                 if serving_config.type == "CLIOpenClawServing":
                     # 查找其他 LLM Serving（如 APILLMServing）
-                    for other_name, other_serving in self.config._serving_map.items():
-                        if other_name != name and "APILLMServing" in str(
-                            type(other_serving)
-                        ):
-                            llm_serving = other_serving
-                            break
+                    for other_name, other_serving in self.config.serving.items():
+                        if other_name != name:
+                            # 临时创建其他 serving 以获取 llm_client
+                            other_temp = (
+                                ComponentFactory.create_serving(
+                                    other_name,
+                                    getattr(self.config, "_media_storage", None),
+                                    None,
+                                )
+                                if other_name in self.config.serving
+                                else None
+                            )
+                            if other_temp and "APILLMServing" in str(type(other_temp)):
+                                llm_serving = other_temp
+                                break
 
                 self.config._user_simulator_map[name] = (
                     ComponentFactory.create_user_simulator(
@@ -814,17 +820,32 @@ class PipelineConfigLoader:
                     )
                 )
 
-        # 4. 更新 Serving，注入 UserSimulator
+        # 3. 创建所有 Serving，注入已创建的 UserSimulator
+        self.config._serving_map = {}
         for name, serving_config in self.config.serving.items():
-            if serving_config.user_simulator and name in self.config._serving_map:
-                user_sim = self.config._user_simulator_map.get(name)
-                if user_sim:
-                    # 重新创建 Serving，注入 UserSimulator
-                    self.config._serving_map[name] = ComponentFactory.create_serving(
-                        serving_config,
-                        getattr(self.config, "_media_storage", None),
-                        user_sim,
-                    )
+            user_sim = (
+                self.config._user_simulator_map.get(name)
+                if serving_config.user_simulator
+                else None
+            )
+
+            # 如果配置了 user_simulator 但创建失败，抛出错误
+            if serving_config.user_simulator and user_sim is None:
+                raise ValueError(f"Failed to create UserSimulator for serving '{name}'")
+
+            # 对于 CLIOpenClawServing，user 是必需参数
+            if serving_config.type == "CLIOpenClawServing" and user_sim is None:
+                raise ValueError(
+                    f"CLIOpenClawServing '{name}' requires a UserSimulator, "
+                    f"but none was provided in the config. "
+                    f"Please add 'user_simulator' section to the serving config."
+                )
+
+            self.config._serving_map[name] = ComponentFactory.create_serving(
+                serving_config,
+                getattr(self.config, "_media_storage", None),
+                user_sim,  # ✅ 注入 UserSimulator
+            )
 
         # 5. 对于 GeneratorDataSource/LLMGeneratorDataSource，设置 serving 引用
         if self.config.data_source.type in [
