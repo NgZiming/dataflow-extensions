@@ -37,7 +37,7 @@ import pandas as pd
 
 from dataflow import get_logger
 from dataflow.core import OperatorABC
-from dataflow.core.llm_serving import MessageDict, TrajectoryDict
+from dataflow.core.agentic import MessageDict, TrajectoryDict
 from dataflow.utils.registry import OPERATOR_REGISTRY
 from dataflow.utils.storage import DataFlowStorage
 
