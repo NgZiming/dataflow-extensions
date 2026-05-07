@@ -16,7 +16,8 @@ metadata:
   description: "执行合成任务并生成 SFT 训练数据的 Pipeline (v3: 适配 UserSimulator 认知架构)"
   changes_from_v2:
     - "FormatStrPromptedAgenticGenerator: 移除 user_prompt_template，使用结构化参数"
-    - "milestones + retrieval_points: 在算子层自动合并，每个 milestone 包含 expected_retrieval_point"
+    - "milestones + retrieval_points: 在算子层自动合并，每个 milestone 包含
+      expected_retrieval_point"
     - "user_dialogue_scripts: 包含各阶段动态 Persona，支持渐进式对话"
     - "输出：标准的 TrajectoryDict，包含完整对话轨迹"
 
@@ -35,7 +36,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-execution/test/v005/
+    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-execution/test/v006/
     id_key: "warc_record_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp
@@ -80,48 +81,9 @@ serving:
           read_timeout: 600
           temperature: 0.7
           top_p: 0.8
-        # prompts 配置：包含各阶段的 prompt 模板
-        prompts:
-          perception:
-            file_sensor: |
-              你是一个用户模拟器。分析提供的文件内容，提取关键信息。
-              文件内容：{file_contents}
-              请总结文件中的关键信息，格式化为结构化上下文。
-            agent_sensor: |
-              分析 Agent 的输出和先前发现，提取 Agent 的行动和发现。
-              先前发现：{file_context}
-              Agent 输出：{agent_outputs}
-              请总结 Agent 的关键行动和发现。
-            dialogue_sensor: |
-              分析用户反馈和对话历史，提取用户的意图和需求。
-              用户反馈：{feedbacks}
-              对话上下文：{agent_context}
-              请总结用户的当前意图和潜在需求。
-          understanding:
-            task_analysis: |
-              基于感知阶段的信息，分析任务状态。
-              任务问题：{question}
-              里程碑：{milestones}
-              文件上下文：{file_context}
-              Agent 发现：{agent_context}
-              用户意图：{dialogue_context}
-              请分析当前任务状态，识别已完成和待完成的里程碑。
-            gap_identification: |
-              识别信息缺口和下一步行动。
-              任务状态：{task_state}
-              请识别还需要哪些信息，建议下一步行动。
-          decision:
-            response_generation: |
-              基于任务分析和缺口识别，生成用户反馈。
-              任务问题：{question}
-              里程碑：{milestones}
-              当前状态：{task_state}
-              信息缺口：{gap_analysis}
-              轨迹历史：{agent_outputs}
-              请生成 JSON 格式的反馈：
-              {"judgment": "completed|in_progress|aborted", "feedback": "具体的反馈内容"}
+        # 注意：prompts 已嵌入 UserSimulator 的 Stage 内部，无需在此配置
 
-# ==================== Operators ====================
+        # ==================== Operators ====================
 operators:
   # ==========================================================================
   # Stage 0: 提取任务字段（分离 Agent 输入和 Verifier 输入）
@@ -135,17 +97,9 @@ operators:
       input:
         input_question_key: "synthesized_task.question"
         input_skills_key: "synthesized_task.target_skills"
-        input_milestones_key: "milestones"
-        input_retrieval_points_key: "retrieval_points"
-        input_user_dialogue_scripts_key: "user_dialogue_scripts"
-        input_file_contents_key: "file_contents"
       output:
         output_question_key: "question"
         output_skills_key: "skills"
-        output_milestones_key: "milestones"
-        output_retrieval_points_key: "retrieval_points"
-        output_user_dialogue_scripts_key: "user_dialogue_scripts"
-        output_file_contents_key: "file_contents"
 
   # ==========================================================================
   # Stage 1: 轨迹生成（Agent 执行 + UserSimulator 认知架构引导）

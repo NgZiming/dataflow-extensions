@@ -524,15 +524,15 @@ class ComponentFactory:
     @staticmethod
     def create_user_simulator(
         config: Dict[str, Any],
-        prompt_map: Optional[Dict[str, Any]] = None,
         llm_serving: Optional[Any] = None,
     ) -> Any:
         """
         创建 UserSimulator 实例。
 
+        注意：UserSimulator 的 prompts 已嵌入 Stage 内部，无需外部传入。
+
         Args:
-            config: UserSimulator 配置，包含 type, params, 和可选的 prompt_ref
-            prompt_map: 已加载的 prompt 模板映射（可选）
+            config: UserSimulator 配置，包含 type, params
             llm_serving: LLM Serving 实例，用于创建 llm_client（可选）
 
         Returns:
@@ -543,7 +543,6 @@ class ComponentFactory:
 
         sim_type = config["type"]
         sim_params = config.get("params", {}).copy()
-        prompt_ref = config.get("prompt_ref")
 
         if sim_type not in USERSIMULATOR_REGISTRY:
             raise ValueError(
@@ -552,15 +551,6 @@ class ComponentFactory:
 
         module_path, class_name = USERSIMULATOR_REGISTRY[sim_type]
         user_sim_class = ComponentFactory.import_class(module_path, class_name)
-
-        # 处理 prompts
-        prompts = {}
-        if prompt_ref and prompt_map and prompt_ref in prompt_map:
-            prompts = prompt_map[prompt_ref]
-        elif "prompts" in sim_params:
-            prompts = sim_params.pop("prompts")
-        else:
-            raise ValueError("prompts must be provided in user_simulator config")
 
         # 处理 llm_client
         # UserSimulator 需要 LLMClientABC 实例
@@ -603,9 +593,8 @@ class ComponentFactory:
             "top_p": sim_params.pop("top_p", client_params.get("top_p", 0.8)),
         }
 
-        # 创建 UserSimulator 实例
+        # 创建 UserSimulator 实例（无需传入 prompts，prompts 已嵌入 Stage 内部）
         return user_sim_class(
-            prompts=prompts,
             llm_client=llm_client,
             llm_config=llm_config,
         )
@@ -821,7 +810,6 @@ class PipelineConfigLoader:
                 self.config._user_simulator_map[name] = (
                     ComponentFactory.create_user_simulator(
                         serving_config.user_simulator,
-                        {},  # prompt_map 暂时为空
                         llm_serving,
                     )
                 )
