@@ -58,6 +58,10 @@ SERVING_REGISTRY = {
         "dataflow.serving.agent.cli_openclaw_serving",
         "CLIOpenClawServing",
     ),
+    "SDKNanobotServing": (
+        "dataflow.serving.agent.sdk_nanobot_serving",
+        "SDKNanobotServing",
+    ),
 }
 
 # UserSimulator 配置支持
@@ -600,8 +604,11 @@ class ComponentFactory:
         if media_storage and "media_storage" not in constructor_params:
             constructor_params["media_storage"] = media_storage
 
-        # 如果提供了 UserSimulator，注入到 CLIOpenClawServing
-        if user_simulator and config.type == "CLIOpenClawServing":
+        # 如果提供了 UserSimulator，注入到需要 user 参数的 Serving (如 CLIOpenClawServing, SDKNanobotServing)
+        if user_simulator and config.type in [
+            "CLIOpenClawServing",
+            "SDKNanobotServing",
+        ]:
             constructor_params["user"] = user_simulator
 
         # CLIOpenClawServing 特殊处理：应用默认配置

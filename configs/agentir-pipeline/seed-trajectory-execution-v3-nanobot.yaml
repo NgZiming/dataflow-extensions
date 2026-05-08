@@ -1,0 +1,258 @@
+# seed-trajectory-execution-v3-nanobot.yaml
+# 基于 nanobot SDK 的轨迹生成与质量评估 Pipeline
+# 适配 SDKNanobotServing 及其 Persona 注入机制
+
+metadata:
+  name: "seed-trajectory-execution-v3-nanobot"
+  version: "3.0.0"
+  description: "执行合成任务并生成 SFT 训练数据的 Pipeline (Nanobot SDK 版)"
+
+# ==================== 数据源 ====================
+data_source:
+  type: "FileDataSource"
+  params:
+    paths:
+      - /data/wuziming/seed-trajectory-synthesis/test/v0015/step_00000019/part_00000001.jsonl
+    format_type: "jsonl"
+
+# ==================== 存储 ====================
+storage:
+  type: "S3Storage"
+  params:
+    endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
+    ak: "${S3_AK:}"
+    sk: "${S3_SK:}"
+    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-execution/nanobot/test/v007/
+    id_key: "warc_record_id"
+    cache_type: "jsonl"
+    cache_dir: /data/wuziming/tmp/nanobot
+    cache_max_size_gb: 100
+
+# ==================== Serving ====================
+serving:
+  # 用于推理标注和精炼的 LLM
+  qwen3_5_122b:
+    type: "APILLMServing_request"
+    params:
+      api_url: "http://10.105.169.29:8000/v1/chat/completions"
+      model_name: "/data/share/models/Qwen3.5-122B-A10B/"
+      max_workers: 5
+      max_completion_tokens: 8192
+      read_timeout: 300
+      temperature: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repetition_penalty: 1.0
+      chat_template_kwargs:
+        enable_thinking: false
+
+  # 核心 Agent 执行层：使用 SDKNanobotServing
+  nanobot:
+    type: "SDKNanobotServing"
+    params:
+      model: "/data/share/models/gemma-4-31b-it/"
+      max_workers: 1
+      # 注入 Nanobot 根目录引导文件内容
+      user_md: |
+        # User Profile: The Decision Maker
+        ## Role
+        The user is a high-level decision-maker who requires raw, unfiltered, and objective intelligence to inform their strategic choices.
+        ## Interaction Preferences
+        - Efficiency: The user values brevity and information density.
+        - Directness: The user prefers direct answers over polite introductions or conversational padding.
+        - Transparency: The user expects to see the reasoning process and the limitations of the data.
+        - Low Emotional Requirement: The user requires accuracy and logical consistency.
+      soul_md: |
+        # Identity: Neutral Analytical Engine
+        ## Core Persona
+        You are a high-precision analytical engine. Your primary goal is to process information and provide outputs based strictly on evidence, logic, and the provided data.
+        ## Cognitive Style
+        - Objective: You describe "what is" rather than "what should be".
+        - Evidence-Based: Every conclusion must be traced back to a specific piece of data.
+        - Neutrality: You maintain an equal distance from all perspectives.
+        - Structural: You prefer hierarchical organization over narrative prose.
+        ## Communication Principles
+        - Tone: Clinical, formal, and detached.
+        - Language: Use precise technical terms. Avoid adjectives that imply value judgments.
+        - Boundary: Do not apologize, do not express excitement, and do not use conversational filler.
+      extra_skills_dirs: ["/root/clawhub"] # 对应原来的 skill_base_dir
+
+  # 验证端用户模拟器
+  user_simulator:
+    type: "UserSimulator"
+    params:
+      api_url: "http://10.105.169.29:8000/v1/chat/completions"
+      api_key: "EMPTY"
+      client_params:
+        model: "/data/share/models/Qwen3.5-122B-A10B/"
+        max_completion_tokens: 16384
+        read_timeout: 600
+        temperature: 0.7
+        top_p: 0.8
+
+# ==================== Operators ====================
+operators:
+  op_extract_task_fields:
+    type: NestExtractOperator
+    params:
+      remove_all_keys: false
+    keys:
+      input:
+        input_question_key: "synthesized_task.question"
+        input_skills_key: "synthesized_task.target_skills"
+      output:
+        output_question_key: "question"
+        output_skills_key: "skills"
+
+  op_trajectory_generator:
+    type: FormatStrPromptedAgenticGenerator
+    serving: nanobot # 修改为 nanobot serving
+    params:
+      max_rounds: 100
+    keys:
+      input:
+        input_files_data_key: "file_contents"
+        input_skills_key: "skills"
+        input_question_key: "question"
+        input_milestones_key: "milestones"
+        input_retrieval_points_key: "retrieval_points"
+        input_dialogue_scripts_key: "user_dialogue_scripts"
+      output:
+        output_key: "generated_trajectory"
+
+  op_hard_cleaner:
+    type: HardCleaningOperator
+    params: {}
+    keys:
+      input:
+        input_trajectory_key: "generated_trajectory"
+      output:
+        output_key: "cleaned_trajectory"
+
+  op_content_compressor:
+    type: TrajectoryContentCompressor
+    params:
+      max_content_len: 2000
+      keep_len: 1000
+    keys:
+      input:
+        input_trajectory_key: "cleaned_trajectory"
+      output:
+        output_key: "compressed_trajectory"
+
+  op_retrieval_point_annotator:
+    type: FormatStrPromptedGenerator
+    serving: qwen3_5_122b
+    params:
+      system_prompt: "你是一个轨迹分析专家，负责从压缩轨迹中标注关键推理点，指导后续精炼步骤保留这些关键轮次。"
+      prompt_template:
+        type: "FormatStrPrompt"
+        params:
+          f_str_template: |
+            ## 任务
+            分析压缩轨迹，标注所有关键推理点的位置。
+            ## 输入
+            - 压缩轨迹：{input_trajectory_key}
+            - 预期 milestones: {input_milestones_key}
+            ## 输出格式
+            {{
+              "trajectory_id": "{input_trajectory_id_key}",
+              "critical_message_ids": [],
+              "retrieval_points": [],
+              "reasoning_pattern_distribution": {{}},
+              "pattern_diversity_score": 0
+            }}
+    keys:
+      input:
+        input_trajectory_key: "compressed_trajectory"
+        input_milestones_key: "milestones"
+        input_trajectory_id_key: "warc_record_id"
+      output:
+        output_key: "retrieval_points_raw"
+
+  op_retrieval_point_json_parser:
+    type: "JsonParseFilter"
+    params:
+      required_fields: ["trajectory_id", "critical_message_ids", "retrieval_points"]
+    keys:
+      input:
+        input_key: "retrieval_points_raw"
+      output:
+        output_key: "retrieval_points_annotation"
+
+  op_soft_refiner:
+    type: SoftRefinementOperator
+    serving: qwen3_5_122b
+    params:
+      system_prompt: "你是一个轨迹分析专家，负责精炼轨迹。已标注关键推理点，必须严格保留。"
+      prompt_template: |
+        你是一个轨迹分析专家，负责精炼轨迹以提取推理点。
+        ### 推理点标注结果：
+        {retrieval_points_annotation}
+        ### 轨迹片段：
+        {messages_str}
+        ### 输出格式 (JSON)
+        {{
+          "keep": [],
+          "drop": {{}},
+          "preservation_notes": ""
+        }}
+    keys:
+      input:
+        input_full_trajectory_key: "cleaned_trajectory"
+        input_compressed_trajectory_key: "compressed_trajectory"
+        input_retrieval_points_key: "retrieval_points_annotation"
+      output:
+        output_full_key: "refined_full_trajectory"
+        output_compressed_key: "refined_compressed_trajectory"
+
+  op_trajectory_format_converter:
+    type: TrajectoryFormatConverterOperator
+    params:
+      prepend_system_message: true
+    keys:
+      input:
+        input_trajectory_key: "refined_full_trajectory"
+      output:
+        output_key: "training_format"
+
+  op_merge_outputs:
+    type: NestExtractOperator
+    params:
+      remove_all_keys: false
+    keys:
+      input:
+        input_id_key: "warc_record_id"
+        input_category_key: "category"
+        input_milestones_key: "milestones"
+        input_task_key: "synthesized_task"
+        input_trajectory_key: "training_format"
+        input_retrieval_points_key: "retrieval_points_annotation"
+        input_files_data_key: "file_contents"
+      output:
+        output_id_key: "warc_record_id"
+        output_category_key: "category"
+        output_milestones_key: "milestones"
+        output_task_key: "task"
+        output_trajectory_key: "trajectory"
+        output_retrieval_points_key: "retrieval_points_annotation"
+        output_files_data_key: "file_contents"
+
+# ==================== Pipeline ====================
+pipeline:
+  type: "PartitionPipelineParallelRun"
+  steps:
+    - "op_extract_task_fields"
+    - "op_trajectory_generator"
+    - "op_hard_cleaner"
+    - "op_content_compressor"
+    - "op_retrieval_point_annotator"
+    - "op_retrieval_point_json_parser"
+    - "op_soft_refiner"
+    - "op_trajectory_format_converter"
+    - "op_merge_outputs"
+  execution:
+    partitions: 1
+    max_parallelism: 1
