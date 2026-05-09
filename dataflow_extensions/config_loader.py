@@ -67,6 +67,7 @@ SERVING_REGISTRY = {
 # UserSimulator 配置支持
 USERSIMULATOR_REGISTRY = {
     "UserSimulator": ("dataflow.serving.agent.user.simulator", "UserSimulator"),
+    "UserSimulatorV2": ("dataflow.serving.agent.user_v2.simulator", "UserSimulator"),
 }
 
 # CLIOpenClawServing 默认配置（移除旧的 user_simulator_* 参数）
