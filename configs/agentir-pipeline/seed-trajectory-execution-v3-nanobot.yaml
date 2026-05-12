@@ -22,7 +22,7 @@ storage:
     endpoint: http://aoss-internal.cn-sh-01.sensecoreapi-oss.cn/
     ak: "${S3_AK:}"
     sk: "${S3_SK:}"
-    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-execution/nanobot/test/v007/
+    output_s3_path: s3://pedia-doc-ai/wuziming/seed-trajectory-execution/nanobot/test/v012/
     id_key: "warc_record_id"
     cache_type: "jsonl"
     cache_dir: /data/wuziming/tmp/nanobot
@@ -53,9 +53,10 @@ serving:
     type: "SDKNanobotServing"
     params:
       model: "/data/share/models/gemma-4-31b-it/"
-      api_base: "http://app-455f583be13f4604bdc1936f071b594a.ns-devsft-3460edd0.svc.c\
+      api_base:
+        "http://app-455f583be13f4604bdc1936f071b594a.ns-devsft-3460edd0.svc.c\
         luster.local:8000/v1"
-      max_workers: 1
+      max_workers: 10
       # 注入 Nanobot 根目录引导文件内容
       user_md: |
         # User Profile: The Decision Maker
@@ -79,7 +80,7 @@ serving:
         - Tone: Clinical, formal, and detached.
         - Language: Use precise technical terms. Avoid adjectives that imply value judgments.
         - Boundary: Do not apologize, do not express excitement, and do not use conversational filler.
-      extra_skills_dirs: [ "/root/clawhub" ] # 对应原来的 skill_base_dir
+      extra_skills_dirs: ["/root/clawhub"] # 对应原来的 skill_base_dir
     # 验证端用户模拟器
     user_simulator:
       type: "UserSimulatorV2"
@@ -380,13 +381,13 @@ pipeline:
   steps:
     - "op_extract_task_fields"
     - "op_trajectory_generator"
-    - "op_hard_cleaner"
-    - "op_content_compressor"
-    - "op_retrieval_point_annotator" # 在精炼之前标注关键推理点
-    - "op_retrieval_point_json_parser" # 解析推理点标注结果
-    - "op_soft_refiner" # 利用标注结果强制保留关键推理轮次
-    - "op_trajectory_format_converter"
-    - "op_merge_outputs"
+    # - "op_hard_cleaner"
+    # - "op_content_compressor"
+    # - "op_retrieval_point_annotator" # 在精炼之前标注关键推理点
+    # - "op_retrieval_point_json_parser" # 解析推理点标注结果
+    # - "op_soft_refiner" # 利用标注结果强制保留关键推理轮次
+    # - "op_trajectory_format_converter"
+    # - "op_merge_outputs"
   execution:
     partitions: 1
     max_parallelism: 1
