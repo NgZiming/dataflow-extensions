@@ -776,6 +776,14 @@ class PipelineConfigLoader:
             self.config.data_source
         )
 
+        # 7. 创建 MediaStorage（可选）- 如果还没创建
+        if self.config.media_storage and not getattr(
+            self.config, "_media_storage", None
+        ):
+            self.config._media_storage = ComponentFactory.create_media_storage(
+                self.config.media_storage
+            )
+
         # 2. 预先创建所有不需要 UserSimulator 的 Serving（如 APILLMServing）
         #    这些 Serving 将用于创建 UserSimulator 的 llm_client
         self.config._serving_map = {}
@@ -828,14 +836,6 @@ class PipelineConfigLoader:
         self.config._storage = ComponentFactory.create_storage(
             self.config.storage, self.config._data_source
         )
-
-        # 7. 创建 MediaStorage（可选）- 如果还没创建
-        if self.config.media_storage and not getattr(
-            self.config, "_media_storage", None
-        ):
-            self.config._media_storage = ComponentFactory.create_media_storage(
-                self.config.media_storage
-            )
 
         # 8. 创建 Operators
         for name, op_config in self.config.operators.items():
