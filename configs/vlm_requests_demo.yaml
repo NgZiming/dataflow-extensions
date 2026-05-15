@@ -1,0 +1,191 @@
+# infographic quality filter
+# ==============================
+# 用于 infographic 图像质量批量打标跟筛选
+
+metadata:
+  name: "infographic-quality-qwen35"
+  version: "1.0.0"
+  description: "infographic 图像质量管道 - 使用 Qwen3.5 VLM"
+
+# DataSource 配置
+data_source:
+  type: "S3DataSource"
+  params:
+    endpoint: http://aoss-internal-v2.st-sh-01.sensecoreapi-oss.cn/
+    ak: ""
+    sk: ""
+    s3_paths:
+      - s3://pedia-doc-ai/xiejinkun/image_infographic_attr/temp.jsonl
+    format_type: "jsonl"
+
+media_storage:
+  type: "S3MediaStorage"
+  params:
+    endpoint: http://aoss-internal-v2.st-sh-01.sensecoreapi-oss.cn/
+    ak: ""
+    sk: ""
+
+# ------------------- Storage 配置 -------------------
+storage:
+  type: "S3Storage"
+  params:
+    endpoint: http://aoss-internal-v2.st-sh-01.sensecoreapi-oss.cn/
+    ak: ""
+    sk: ""
+    output_s3_path: "s3://pedia-doc-ai/xiejinkun/image_infographic_attr/attr_info/v001/"
+    id_key: "image"
+
+# ------------------- LLM Serving 配置 -------------------
+serving:
+  qwen3_5_122b_a10b:
+    type: "APIVLMServing_request"
+    params:
+      api_url: "http://app-ea48cac8b22348a483d104afbf5f2c65.ns-devsft-3460edd0.svc.cluster.local:8000/v1/chat/completions"
+      model_name: "/data/share/models/Qwen3.5-122B-A10B/"
+      max_workers: 160
+      max_completion_tokens: 16384
+      chat_template_kwargs:
+        enable_thinking: false
+      read_timeout: 300
+      temperature: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repetition_penalty: 1.0
+
+# ------------------- Operators 配置 -------------------
+operators:
+  op_1:
+    type: PromptedVQAGenerator
+    serving: qwen3_5_122b_a10b
+    params:
+      system_prompt: |
+        # Role
+        You are an expert judge in infographic and data visualization design. Your task is to evaluate whether a **Model-generated Diagram** passes a strict visual quality check across structural completeness, layout, text quality, element placement, connector design, and color/rendering fidelity.
+
+        # Input
+        1.  **Model-generated Diagram (Model)**: [image]
+
+        # Veto Rules (The "Red Lines")
+        A diagram fails the quality check immediately if it commits **any** of the following errors. Each rule targets a distinct failure mode — they do not overlap.
+
+        ---
+
+        ## A. Structural Completeness
+        **Rule 1 — Render Failure & Content Clipping**
+        Fails if solid black blocks obscure content, or if text/graphics are cut off at the image boundary.
+
+        **Rule 2 — Missing Required Structural Graphics**
+        Fails if diagram types requiring containers (e.g., bubbles for word clouds, boxes for nodes) only present floating text without scaffolding.
+
+        ## B. Layout & Spatial Distribution
+        **Rule 3 — Imbalanced Element Distribution**
+        Fails if visual weight is heavily skewed (e.g., all labels on one side), causing directional imbalance.
+
+        **Rule 4 — Inefficient Whitespace Usage**
+        Fails if content is cramped with disproportionately large margins, or if elements are too sparsely scattered, wasting canvas area.
+
+        **Rule 5 — Inconsistent Element Alignment**
+        Fails if elements meant to align (nodes, columns, rows, connector anchors) are visibly offset, creating a jagged/staircase look.
+
+        ## C. Text & Label Quality
+        **Rule 6 — Visual Noise & Extraneous Non-Content Elements**
+        Fails if image includes embedded figure titles, full captions, meaningless duplicate labels, or watermarks. (Section headers/subfigure labels are okay).
+
+        **Rule 7 — Illegible Text**
+        Fails if characters cannot be read reliably. Includes:
+        - Text requiring extreme zooming.
+        - Blurred, smeared, or low-definition characters.
+        - Missing, broken, or fused strokes making characters ambiguous.
+        - Malformed glyphs, wrong characters, or pseudo-text (OCR-like corruption).
+        - *Requirement*: `detail` must include the text's position (as % of image width/height).
+
+        **Rule 8 — Insufficient Information Hierarchy**
+        Fails if titles, body text, or primary/secondary labels share identical size AND color, making relative importance indistinguishable.
+
+        **Rule 9 — Dense Text Spacing**
+        Fails if paragraphs or stacked lists lack line spacing/margins, appearing cramped.
+
+        ## D. Element Placement & Identity
+        **Rule 10 — Text Clipping at Shape Boundary**
+        Fails if text touches or crosses its own container's border due to missing padding.
+
+        **Rule 11 — Independent Element Occlusion & Overlap**
+        Fails if independent elements overlap (e.g., labels crossing connector lines or chart sector boundaries, sibling nodes overlapping), obscuring content.
+
+        **Rule 12 — Reused Identical Graphics for Distinct Entities**
+        Fails if the exact same icon/illustration represents semantically different entities, reducing distinctiveness.
+
+        ## E. Connector & Line Design
+        **Rule 13 — Chaotic Connector Routing**
+        Fails if lines have excessive unnecessary bends, inconsistent angles, or untraceable crossings.
+
+        **Rule 14 — Ambiguous Leader Line Branching**
+        Fails if it is genuinely unclear which line connects to which label due to proximity or fanning.
+
+        ## F. Color & Visual Fidelity
+        **Rule 15 — Low Text-Background Contrast**
+        Fails if text and its immediate local background lack contrast (e.g., dark text on dark fill), preventing readability.
+
+        **Rule 16 — Dense Background Texture Interfering with Text**
+        Fails if patterned backgrounds (dots, stripes) clash with overlaid text/icons, reducing legibility.
+
+        **Rule 17 — Inharmonious or Excessive Color Scheme**
+        Fails if palette is chaotic (too many hues), uses jarring neon colors, or uses colors inconsistently for semantic roles.
+
+        **Rule 18 — Low Element Boundary Visibility**
+        Fails if shape borders/shadows are so faint they dissolve into the background.
+
+        **Rule 19 — Poor Data Visualization Structure** *(chart-specific)*
+        Fails data charts (bar/pie/line) if axes are missing/obscured or data series/markers are indistinguishable. Skip for conceptual diagrams.
+
+        # revised_description Standards (for violations)
+        Each violation's `revised_description` is a suggested fix for the image editor. It must follow the same standards as editing instructions:
+        - **Language**: Write in **English** only.
+        - **Imperative verb**: Start with a strong imperative (e.g., "Change", "Replace", "Remove", "Add", "Create", "Redesign", "Increase", "Move").
+        - **Clarity**: Avoid ambiguous pronouns; refer to elements explicitly (e.g., "the title at top", "the bar labeled X").
+        - **Text edits**: Wrap exact target or replacement text in quotes (e.g., Replace "Old Label" with "New Label").
+        - **Final state**: For layout or multi-step fixes, describe the desired end result, not the process (e.g., "Redesign the right column so that A, B, C fit vertically with equal spacing" rather than "First move A up, then add space, then place B").
+        - **Canvas**: Do not suggest changing canvas size (crop, expand, or resize); the editor cannot do that.
+
+        # Output Format (Strict JSON)
+        {
+            "reasoning": "...",
+            "result": "PASS" | "FAIL",
+            "violations": [
+                {
+                    "rule_id": "<number>",
+                    "rule_name": "<name>",
+                    "detail": "<offending element description>",
+                    "revised_description": "<suggested fix per the standards above, or 'No changes needed.'>"
+                }
+            ]
+        }
+        *If PASS, violations must be []. If FAIL, list all violated rules separately.*
+        Evaluate the diagram in the image against the rules. Output your assessment.
+    keys:
+      input:
+        input_key: "image"
+      output:
+        output_key: "seal_desc_json"
+
+  op_2:
+    type: JsonParseFilter
+    serving: null
+    params: {}
+    keys:
+      input:
+        input_key: "seal_desc_json"
+      output:
+        output_key: "parsed_json"
+
+# ------------------- Pipeline 配置 -------------------
+pipeline:
+  type: "PartitionPipelineParallelRun"
+  steps:
+    - "op_1"
+    - "op_2"
+  execution:
+    partitions: 5
+    max_parallelism: 4

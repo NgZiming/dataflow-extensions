@@ -62,6 +62,10 @@ SERVING_REGISTRY = {
         "dataflow.serving.agent.sdk_nanobot_serving",
         "SDKNanobotServing",
     ),
+    "APIVLMServing_request": (
+        "dataflow.serving.api_vlm_serving_request",
+        "APIVLMServing_request"
+    )
 }
 
 # UserSimulator 配置支持
