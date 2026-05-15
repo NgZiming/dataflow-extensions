@@ -64,8 +64,8 @@ SERVING_REGISTRY = {
     ),
     "APIVLMServing_request": (
         "dataflow.serving.api_vlm_serving_request",
-        "APIVLMServing_request"
-    )
+        "APIVLMServing_request",
+    ),
 }
 
 # UserSimulator 配置支持
@@ -309,6 +309,7 @@ class PipelineConfig:
 
     _data_source: Any = field(default=None, repr=False)
     _storage: Any = field(default=None, repr=False)
+    _user_simulator_map: Any = field(default=None, repr=False)
     _media_storage: Any = field(default=None, repr=False)
     _serving_map: Dict[str, Any] = field(default_factory=dict, repr=False)
     _operator_map: Dict[str, Any] = field(default_factory=dict, repr=False)
@@ -563,7 +564,7 @@ class ComponentFactory:
         user_sim_class = ComponentFactory.import_class(module_path, class_name)
 
         # 从 params 中获取 LLM API 配置，创建 LLMClientAdapter
-        from dataflow.serving.agent.user.llm_client import LLMClientAdapter
+        from dataflow.serving.llm_client import LLMClientAdapter
 
         api_url = sim_params.pop("api_url", None)
         api_key = sim_params.pop("api_key", None)
